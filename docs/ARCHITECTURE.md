@@ -131,3 +131,42 @@ access only through `security definer` RPC functions. The write RPC
 sha256 stored in `private.server_keys`), so only the validating API route can
 write. The server talks to PostgREST with the publishable key
 (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`).
+
+## Client API modules
+
+`src/client/api.ts`
+```ts
+export class ApiError extends Error { status: number; code: string }
+export interface LeaderboardEntry { rank: number; playerId: string; name: string; timeMs: number; finishes: number; updatedAt: string }
+export interface LeaderboardResponse { day: string; version: number; total: number; entries: LeaderboardEntry[] }
+export function fetchLeaderboard(day: string, limit?: number): Promise<LeaderboardResponse>
+export interface MeResponse { rank: number | null; timeMs: number | null; finishes: number; total: number }
+export function fetchMe(day: string, playerId: string): Promise<MeResponse>
+export interface GhostResponse { playerId: string; name: string; timeMs: number; inputs: string }
+export function fetchGhost(day: string, playerId: string, timeMs: number): Promise<GhostResponse>
+export interface SubmitRequest { day: string; version: number; playerId: string; token: string; name: string; inputs: string; timeMs: number }
+export type SubmitResponse =
+  | { ok: true; timeMs: number; improved: boolean; bestMs: number; rank: number; total: number }
+  | { ok: false; error: string }
+export function submitRun(req: SubmitRequest): Promise<SubmitResponse>   // never throws for 4xx: returns ok:false
+export interface DayInfo { day: string; players: number; best: { name: string; timeMs: number } | null }
+export function fetchDays(limit?: number): Promise<{ days: DayInfo[] }>
+```
+
+`src/client/identity.ts` (browser only, localStorage)
+```ts
+export interface Identity { playerId: string; token: string; name: string | null }
+export function getIdentity(): Identity          // creates + persists uuid + 32-byte hex token on first call
+export function setPlayerName(name: string): Identity
+export function sanitizeName(raw: string): string // NFC, trim, collapse whitespace, strip control/zero-width chars, max 16 chars
+export function isValidName(name: string): boolean // 2..16 chars after sanitize
+```
+
+`src/client/storage.ts` (browser only)
+```ts
+export function loadSettings(): Settings
+export function saveSettings(s: Settings): void
+export interface LocalBest { timeMs: number; inputs: string; splits: number[]; version: number }
+export function getLocalBest(day: string): LocalBest | null
+export function saveLocalBest(day: string, best: LocalBest): void
+```
