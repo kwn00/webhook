@@ -369,8 +369,40 @@ export function autoAimDirection(level: Level, px: number, py: number): [number,
 
 // ------------------------------------------------------------------- hook
 
+export interface HookPreview {
+  x: number;
+  y: number;
+  kind: number;
+  /** Solid index when this would be a ledge zip, else -1. */
+  ledge: number;
+}
+
+/**
+ * Where a hook fired from (px,py) along unit (ux,uy) would attach, including
+ * ledge-corner snapping. Pure; used by the sim and by the aim reticle.
+ */
+export function previewHook(level: Level, px: number, py: number, ux: number, uy: number): HookPreview | null {
+  const hit = raycast(level, px, py, ux, uy, HOOK_RANGE);
+  if (!hit) return null;
+  let hx = hit.x;
+  let hy = hit.y;
+  let ledge = -1;
+  if (hit.kind === HOOK_SOLID) {
+    const b = level.solids[hit.index];
+    if ((b.kind === "building" || b.kind === "tower") && hy - b.y <= LEDGE_GRAB) {
+      // Caught the roof edge: snap to the corner (wall hit) and zip up.
+      ledge = hit.index;
+      if (hit.wall) {
+        hx = hx <= b.x + b.w * 0.5 ? b.x : b.x + b.w;
+        hy = b.y;
+      }
+    }
+  }
+  return { x: hx, y: hy, kind: hit.kind, ledge };
+}
+
 function fire(level: Level, s: SimState, ux: number, uy: number): void {
-  const hit = raycast(level, s.x, s.y, ux, uy, HOOK_RANGE);
+  const hit = previewHook(level, s.x, s.y, ux, uy);
   if (!hit) {
     s.hooked = false;
     s.hookKind = HOOK_NONE;
@@ -379,20 +411,9 @@ function fire(level: Level, s: SimState, ux: number, uy: number): void {
     emit(s, "miss", s.x, s.y, s.x + ux * HOOK_RANGE, s.y + uy * HOOK_RANGE);
     return;
   }
-  let hx = hit.x;
-  let hy = hit.y;
-  s.ledge = -1;
-  if (hit.kind === HOOK_SOLID) {
-    const b = level.solids[hit.index];
-    if ((b.kind === "building" || b.kind === "tower") && hy - b.y <= LEDGE_GRAB) {
-      // Caught the roof edge: snap to the corner (wall hit) and zip up.
-      s.ledge = hit.index;
-      if (hit.wall) {
-        hx = hx <= b.x + b.w * 0.5 ? b.x : b.x + b.w;
-        hy = b.y;
-      }
-    }
-  }
+  const hx = hit.x;
+  const hy = hit.y;
+  s.ledge = hit.ledge;
   const dx = hx - s.x;
   const dy = hy - s.y;
   const dist = Math.sqrt(dx * dx + dy * dy);
