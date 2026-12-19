@@ -1,0 +1,190 @@
+import type { SVGProps } from "react";
+import type { Weather } from "@/game/level";
+
+type IconProps = SVGProps<SVGSVGElement>;
+
+function Svg({ children, ...props }: IconProps) {
+  return (
+    <svg
+      width="1em"
+      height="1em"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function PauseIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M8 5v14M16 5v14" />
+    </Svg>
+  );
+}
+
+export function PlayIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M7 4.5v15l12-7.5z" fill="currentColor" />
+    </Svg>
+  );
+}
+
+export function RestartIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 12a8 8 0 1 0 2.4-5.7" />
+      <path d="M4 4v5h5" />
+    </Svg>
+  );
+}
+
+export function RespawnIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M12 20V9" />
+      <path d="M7 13l5-5 5 5" />
+      <path d="M4 4h16" />
+    </Svg>
+  );
+}
+
+export function CloseIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Svg>
+  );
+}
+
+export function ChevronLeftIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M15 5l-7 7 7 7" />
+    </Svg>
+  );
+}
+
+export function ChevronRightIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M9 5l7 7-7 7" />
+    </Svg>
+  );
+}
+
+export function GhostIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M5 20V11a7 7 0 0 1 14 0v9l-2.5-2-2.3 2-2.2-2-2.2 2-2.3-2z" />
+      <circle cx="9.5" cy="11" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="11" r="1" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function TrophyIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M8 4h8v5a4 4 0 0 1-8 0z" />
+      <path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4" />
+      <path d="M12 13v4M8.5 20h7M10 17h4" />
+    </Svg>
+  );
+}
+
+export function GearIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" />
+    </Svg>
+  );
+}
+
+export function HelpIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" />
+      <circle cx="12" cy="17" r=".6" fill="currentColor" />
+    </Svg>
+  );
+}
+
+export function ShareIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M12 3v12M7 8l5-5 5 5" />
+      <path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+    </Svg>
+  );
+}
+
+export function EditIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 20h4L19 9l-4-4L4 16z" />
+      <path d="M13.5 6.5l4 4" />
+    </Svg>
+  );
+}
+
+export function HomeIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 11l8-7 8 7" />
+      <path d="M6 10v10h12V10" />
+    </Svg>
+  );
+}
+
+export function HookIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M12 2v9" />
+      <path d="M12 11c-4 0-6 3-6 6a4 4 0 0 0 8 0" />
+      <path d="M12 11c4 0 6 3 6 6" />
+      <path d="M4.5 15.5L6 17l1.5-1.5M16.5 15.5L18 17l1.5-1.5" />
+    </Svg>
+  );
+}
+
+export function WeatherIcon({ weather, ...p }: IconProps & { weather: Weather }) {
+  switch (weather) {
+    case "rain":
+      return (
+        <Svg {...p}>
+          <path d="M7 14a4 4 0 0 1 .6-8 5 5 0 0 1 9.4 1.5A3.3 3.3 0 0 1 17 14z" />
+          <path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3" />
+        </Svg>
+      );
+    case "fog":
+      return (
+        <Svg {...p}>
+          <path d="M4 9h16M6 13h12M4 17h16" />
+        </Svg>
+      );
+    case "snow":
+      return (
+        <Svg {...p}>
+          <path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9" />
+        </Svg>
+      );
+    default:
+      return (
+        <Svg {...p}>
+          <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+        </Svg>
+      );
+  }
+}

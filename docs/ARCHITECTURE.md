@@ -109,17 +109,27 @@ All JSON. Day = `YYYY-MM-DD` (KST). `version` = SIM_VERSION.
 |---|---|---|---|
 | GET | `/api/leaderboard?day=&limit=` | | `{ day, version, total, entries: [{ rank, playerId, name, timeMs, finishes, updatedAt }] }` |
 | GET | `/api/me?day=&player=` | | `{ rank, timeMs, finishes, total }` (nulls if no run) |
-| GET | `/api/ghost?day=&player=&t=<timeMs>` | | `{ playerId, name, timeMs, inputs }` (immutable, cacheable) |
+| GET | `/api/ghost?day=&player=&t=<timeMs>&v=<version>` | | `{ playerId, name, timeMs, inputs }` (immutable, cacheable; 404 `not_found` when `t`/`v` don't match the stored best) |
 | POST | `/api/runs` | `{ day, version, playerId, token, name, inputs, timeMs }` | `{ ok: true, timeMs, improved, bestMs, rank, total }` or `{ ok: false, error }` |
 | GET | `/api/days?limit=` | | `{ days: [{ day, players, best: { name, timeMs } \| null }] }` |
 
-Errors: `invalid_request`, `invalid_run` (inputs malformed / not finished),
-`mismatch` (claimed time != replayed time), `day_closed`, `version`,
-`bad_token`, `rate_limited`, `server`.
+Errors (HTTP status): `invalid_request` 400 (413 for bodies > 200 KB),
+`invalid_run` 422 (inputs malformed / not finished), `mismatch` 422 (claimed
+time != replayed time), `day_closed` 409, `version` 409, `bad_token` 403,
+`rate_limited` 429 (2 s per player), `not_found` 404, `server` 5xx
+(503 env missing, 504 upstream timeout, 502 upstream error).
+Default limits: leaderboard 50 (1..100), days 14 (1..60).
+Cache: leaderboard `s-maxage=5`, days `s-maxage=60`, ghost immutable,
+me/runs/errors `no-store`.
 
-Validation: rebuild `getLevel(day)`, `decodeInputs`, `simulateRun`; must
-finish and `finishMs === timeMs`. Only today's course (plus a 15 min grace
-after reset for yesterday's) accepts submissions.
+Validation (`src/server/validate.ts`): rebuild `getLevel(day)`,
+`decodeInputs` (canonical integers only), `simulateRun`; must finish and
+`finishMs === timeMs`. Falls come from the replay. The stored inputs are the
+canonical re-encoding of the events that ran (nothing after the finish).
+Only today's course (plus a 15 min grace after reset for yesterday's) accepts
+submissions. Nicknames: NFC, invisible/bidi/control chars stripped, combining
+marks capped, 2..16 visible characters (`identity.sanitizeName`, shared by
+client and server).
 
 ## Database (Supabase)
 
@@ -130,7 +140,23 @@ access only through `security definer` RPC functions. The write RPC
 (`webhook_submit_run`) requires a server secret (env `WEBHOOK_SERVER_KEY`,
 sha256 stored in `private.server_keys`), so only the validating API route can
 write. The server talks to PostgREST with the publishable key
-(`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`).
+(`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`; sent only as `apikey`).
+Migrations: `0001_init.sql` (schema, RPCs, grants), `0002_hardening.sql`
+(`runs(version, day)` index for `webhook_days`, default privileges in `public`
+no longer auto-granted to anon/authenticated — new tables need explicit grants,
+new functions need the explicit revoke/grant pattern from 0001).
+
+## Testing
+
+- `npm test` — vitest: core sim/generator/replay/day/rng, golden replays
+  (`tests/golden.json`), a static determinism scan of `src/game`, a 120-day
+  `planBot` sweep proving every course is completable, and server tests.
+- `npm run test:golden` — regenerate golden fixtures. It refuses when physics
+  or geometry changed without a `SIM_VERSION` bump (cosmetic changes pass).
+- `npm run test:browser` — runs the same replays in Chromium and compares with
+  Node bit-for-bit.
+- `scripts/render-harness/` — renders real bot runs for visual checks.
+- `scripts/bot-sweep.ts`, `scripts/viz.ts` — generator tuning tools.
 
 ## Client API modules
 

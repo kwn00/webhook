@@ -525,7 +525,7 @@ function collide(level: Level, s: SimState): void {
         if (sx > maxX) sx = maxX;
         if (sx < b.x + 30) sx = b.x + 30;
         s.safeX = sx;
-        s.safeY = b.y - R - 1;
+        s.safeY = b.y - R;
       }
     } else if (side === 1) {
       s.y = b.y + b.h + R;
@@ -556,13 +556,14 @@ function vault(level: Level, s: SimState): void {
   if (x < b.x + R + 1) x = b.x + R + 1;
   if (x > b.x + b.w - R - 1) x = b.x + b.w - R - 1;
   s.x = x;
-  s.y = b.y - R - 0.5;
+  s.y = b.y - R;
   const sp = Math.sqrt(s.vx * s.vx + s.vy * s.vy);
   let vx = sp * 0.55;
   if (vx < 260) vx = 260;
   s.vx = vx;
   s.vy = 0;
   s.grounded = true;
+  s.slick = false;
   s.hooked = false;
   s.hookKind = HOOK_NONE;
   s.ledge = -1;
@@ -577,6 +578,7 @@ function respawn(_level: Level, s: SimState): void {
   s.vx = 0;
   s.vy = 0;
   s.grounded = true;
+  s.slick = false;
   s.hooked = false;
   s.hookKind = HOOK_NONE;
   s.ledge = -1;
@@ -744,6 +746,7 @@ export function step(level: Level, s: SimState, inputs: readonly InputEvent[] | 
     s.finished = true;
     s.finishMs = Math.round(((s.tick + frac) * 1000) / TICK_RATE);
     s.hooked = false;
+    s.hookKind = HOOK_NONE;
     s.ledge = -1;
     emit(s, "finish", level.finishX, s.y, 0, 0, sp / MAX_SPEED);
     s.tick++;

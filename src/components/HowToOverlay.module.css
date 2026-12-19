@@ -1,0 +1,158 @@
+.tips {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.tip {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.tip h3 {
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.tip p {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--fg-dim);
+}
+
+.art {
+  width: 96px;
+  height: 58px;
+  overflow: visible;
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.building {
+  fill: color-mix(in srgb, var(--c1) 8%, #0b0918);
+  stroke: color-mix(in srgb, var(--c1) 45%, transparent);
+  stroke-width: 1.5;
+}
+
+.rope {
+  stroke: var(--c1);
+  filter: drop-shadow(0 0 3px var(--c1));
+}
+
+.player {
+  fill: #fff;
+  stroke: var(--c1);
+  filter: drop-shadow(0 0 4px var(--c1));
+}
+
+.ghost {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-dasharray: 2 2;
+}
+
+.path {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-dasharray: 3 4;
+  stroke-width: 1.6;
+}
+
+.anchor {
+  fill: var(--c2);
+  stroke: var(--c2);
+  filter: drop-shadow(0 0 4px var(--c2));
+}
+
+.accent {
+  stroke: var(--c3);
+  filter: drop-shadow(0 0 3px var(--c3));
+}
+
+.hit {
+  stroke: var(--c3);
+  stroke-width: 2;
+}
+
+.field {
+  stroke: color-mix(in srgb, var(--c2) 55%, transparent);
+  stroke-dasharray: 3 3;
+  stroke-width: 1.4;
+}
+
+.aim {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-dasharray: 2 3;
+  stroke-width: 1.4;
+}
+
+.ring {
+  stroke: var(--c3);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 5px var(--c3));
+}
+
+.speed {
+  stroke: color-mix(in srgb, var(--c1) 70%, transparent);
+  stroke-width: 2;
+}
+
+.clock {
+  stroke: var(--c3);
+  fill: rgba(8, 6, 20, 0.7);
+  filter: drop-shadow(0 0 4px var(--c3));
+}
+
+.controls {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.controls h3 {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--c1);
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 18px;
+}
+
+.keys div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.keys dt {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.keys dd {
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.touch {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}

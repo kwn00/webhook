@@ -1,0 +1,23 @@
+.list {
+  display: grid;
+  gap: 10px;
+}
+
+.list :global(.btn) {
+  width: 100%;
+  min-height: 48px;
+}
+
+.list :global(.kbd) {
+  margin-left: auto;
+}
+
+@media (max-height: 460px) {
+  .list {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .list :global(.btn) {
+    min-height: 44px;
+  }
+}

@@ -1,0 +1,34 @@
+import type { MessageKey } from "@/client/i18n";
+import { TICK_RATE } from "@/game/constants";
+
+/** Sim split ticks -> milliseconds. */
+export function ticksToMs(ticks: number): number {
+  return (ticks * 1000) / TICK_RATE;
+}
+
+/** HH:MM:SS countdown. */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${p(h)}:${p(m)}:${p(s)}`;
+}
+
+const KNOWN_ERRORS = new Set([
+  "invalid_request",
+  "invalid_run",
+  "mismatch",
+  "day_closed",
+  "version",
+  "bad_token",
+  "rate_limited",
+  "server",
+  "network",
+]);
+
+/** Friendly message key for an API error code. */
+export function errorKey(code: string): MessageKey {
+  return KNOWN_ERRORS.has(code) ? (`err.${code}` as MessageKey) : "err.unknown";
+}

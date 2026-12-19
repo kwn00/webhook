@@ -59,7 +59,7 @@ export const PALETTES: Palette[] = [
     id: "crimson",
     skyTop: "#090105",
     skyBottom: "#320716",
-    primary: "#ff2a4d",
+    primary: "#ff5c8a",
     secondary: "#ffb000",
     accent: "#00f0ff",
     building: "#12040a",
@@ -321,7 +321,7 @@ function placeCheckpointRoof(ctx: Ctx): { gateX: number; spawnX: number; spawnY:
   addAnchor(ctx, bx + w + rng.range(60, 140), top - rng.range(320, 380));
   ctx.x = bx + w;
   ctx.roof = top;
-  return { gateX, spawnX: gateX + 60, spawnY: r(top) - PLAYER_RADIUS - 1 };
+  return { gateX, spawnX: gateX + 60, spawnY: r(top) - PLAYER_RADIUS };
 }
 
 // ------------------------------------------------------------ safety passes
@@ -386,6 +386,26 @@ function coveragePass(ctx: Ctx, fromX: number, toX: number): void {
   }
 }
 
+/** Drop floating structures that overlap an earlier one (looks broken, rare). */
+function overlapPass(ctx: Ctx): void {
+  const floating = (s: Solid) => s.kind !== "building" && s.kind !== "tower";
+  const kept: Solid[] = [];
+  const out: Solid[] = [];
+  for (const s of ctx.solids) {
+    if (!floating(s)) {
+      out.push(s);
+      continue;
+    }
+    const clash = kept.some(
+      (k) => s.x < k.x + k.w + 20 && s.x + s.w + 20 > k.x && s.y < k.y + k.h + 20 && s.y + s.h + 20 > k.y,
+    );
+    if (clash) continue;
+    kept.push(s);
+    out.push(s);
+  }
+  ctx.solids = out;
+}
+
 /** Tall buildings need a high anchor in front of them. */
 function towerPass(ctx: Ctx): void {
   const sorted = ctx.solids.filter((s) => s.kind === "building" || s.kind === "tower").sort((a, b) => a.x - b.x);
@@ -441,7 +461,7 @@ export function generateLevel(day: string): Level {
   ctx.x = 400;
   ctx.roof = startTop;
   addAnchor(ctx, geo.range(470, 540), startTop - geo.range(340, 400));
-  const start = { x: 160, y: startTop - PLAYER_RADIUS - 1 };
+  const start = { x: 160, y: startTop - PLAYER_RADIUS };
 
   const cpTargets = [COURSE_LENGTH * 0.25, COURSE_LENGTH * 0.5, COURSE_LENGTH * 0.75];
   const checkpoints = [];
@@ -476,6 +496,7 @@ export function generateLevel(day: string): Level {
   const finishX = r(fx + 260);
   ctx.x = fx + 1400;
 
+  overlapPass(ctx);
   coveragePass(ctx, 300, finishX);
   towerPass(ctx);
   cleanupPass(ctx);

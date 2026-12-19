@@ -37,7 +37,8 @@ export function encodeInputs(events: readonly InputEvent[]): string {
 export function decodeInputs(str: string): InputEvent[] | null {
   if (typeof str !== "string" || str.length > MAX_INPUT_STRING) return null;
   if (str.length === 0) return [];
-  if (!/^-?\d+(,-?\d+)*$/.test(str)) return null;
+  // Canonical integers only (no leading zeros, no "-0"), so a run has exactly one encoding.
+  if (!/^(0|-?[1-9]\d*)(,(0|-?[1-9]\d*))*$/.test(str)) return null;
   const nums = str.split(",").map(Number);
   const events: InputEvent[] = [];
   let i = 0;

@@ -27,5 +27,6 @@ if (trajectory) {
 svg += `</svg>`;
 const html = `<html><body style="margin:0">${svg}</body></html>`;
 writeFileSync("viz.html", html);
-const { chromium } = require("playwright");
-(async () => { const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: W, height: y1 - y0 } }); await pg.setContent(html); await pg.screenshot({ path: out }); await b.close(); console.log("bot", r.finished, r.finishMs, "lastX", r.lastX); })();
+(async () => {
+  // @ts-expect-error -- playwright comes from the global install (NODE_PATH), not package.json
+  const { chromium } = await import("playwright"); const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: W, height: y1 - y0 } }); await pg.setContent(html); await pg.screenshot({ path: out }); await b.close(); console.log("bot", r.finished, r.finishMs, "lastX", r.lastX); })();

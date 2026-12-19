@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:golden": "tsx tests/game/update-golden.ts",
+    "typecheck": "tsc --noEmit",
+    "test:browser": "tsx scripts/browser-determinism.ts"
   },
   "dependencies": {
     "next": "16.5.3",

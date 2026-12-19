@@ -54,7 +54,7 @@ export const MAX_REEL_GAIN_PER_TICK = 1.012;
 export const GROUND_YANK = 640;
 /** Ticks before another shot after a miss. */
 export const MISS_COOLDOWN = 9;
-/** Auto-aim re-fires every N ticks while held and not attached. */
+/** Auto-aim re-fire delay while held and not attached (counted after the miss cooldown). */
 export const AUTO_REFIRE_TICKS = 6;
 
 // Boost rings

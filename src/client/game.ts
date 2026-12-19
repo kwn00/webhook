@@ -36,6 +36,8 @@ import type {
   Settings,
 } from "./types";
 
+const NO_GHOSTS: GhostView[] = [];
+
 /** Max simulation steps per animation frame (avoid spiral of death). */
 const MAX_STEPS_PER_FRAME = 30;
 
@@ -172,6 +174,11 @@ export class Game {
   restart(): void {
     if (!this.level) return;
     this.reset();
+  }
+
+  /** Give up the current attempt and respawn at the last safe roof (touch button). */
+  respawn(): void {
+    this.onRespawn();
   }
 
   setPaused(paused: boolean): void {
@@ -472,13 +479,14 @@ export class Game {
       level,
       player,
       aim: this.computeAim(s),
-      ghosts: this.settings.showGhosts ? this.ghostViews : [],
+      ghosts: this.settings.showGhosts ? this.ghostViews : NO_GHOSTS,
       ringsUsed: s.ringsUsed,
       checkpoint: s.checkpoint,
       phase: this.phase,
     };
     this.renderer.render(frame);
-    this.audio?.update(this.phase === "running" ? speed : 0, view.hooked, this.phase);
+    const audible = this.phase === "running" && !this.paused;
+    this.audio?.update(audible ? speed : 0, audible && view.hooked, this.paused ? "ready" : this.phase);
     this.updateHud(s, alpha, speed);
   };
 

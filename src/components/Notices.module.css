@@ -1,0 +1,115 @@
+.toasts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 0 18px color-mix(in srgb, var(--c1) 25%, transparent),
+    0 10px 30px rgba(0, 0, 0, 0.5);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  animation: toastIn 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+.toast[data-kind="success"] {
+  border-color: color-mix(in srgb, var(--good) 60%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--good) 30%, transparent);
+}
+
+.toast[data-kind="error"] {
+  border-color: color-mix(in srgb, var(--bad) 65%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--bad) 30%, transparent);
+  color: #ffdbe2;
+}
+
+.stack {
+  position: fixed;
+  top: max(12px, var(--safe-t));
+  left: 50%;
+  z-index: 60;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+/* While playing, sit below the HUD timer. */
+.stack[data-raised] {
+  top: calc(max(12px, var(--safe-t)) + 104px);
+}
+
+.notice {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--c3) 55%, transparent);
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--c3) 22%, transparent);
+  font-size: 14px;
+  font-weight: 600;
+  animation: toastIn 0.3s ease both;
+}
+
+.text {
+  min-width: 0;
+}
+
+.dismiss {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--fg-dim);
+  font-size: 16px;
+}
+
+@media (hover: hover) {
+  .dismiss:hover {
+    color: var(--fg);
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+@media (pointer: coarse) {
+  .dismiss::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+@media (max-height: 460px) {
+  .stack[data-raised] {
+    top: calc(max(8px, var(--safe-t)) + 70px);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}

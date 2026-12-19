@@ -18,9 +18,8 @@ for (let i = 0; i < n; i++) {
     const rep = simulateRun(lv, dec);
     if (rep.result.finishMs !== r.finishMs || rep.result.finished !== r.finished) mismatch++;
   }
-  const st = (r as any).stuckX;
   if (r.finished) { fin++; totalMs += r.finishMs; totalFalls += r.falls; }
-  else fails.push(`${day}(falls=${r.falls},x=${Math.round((r as any).lastX)})`);
+  else fails.push(`${day}(falls=${r.falls},x=${Math.round(r.lastX)})`);
   if (i < 8) console.log(day, lv.name, lv.palette.id, lv.weather, "solids", lv.solids.length, "anchors", lv.anchors.length, "rings", lv.rings.length, "finishX", lv.finishX, "->", r.finished ? (r.finishMs/1000).toFixed(2)+"s" : "DNF", "falls", r.falls, "events", r.events.length);
 }
 console.log(`finished ${fin}/${n}, avg ${(totalMs/Math.max(1,fin)/1000).toFixed(2)}s, avg falls ${(totalFalls/Math.max(1,fin)).toFixed(2)}, replay mismatches ${mismatch}, ${Date.now()-t0}ms`);
