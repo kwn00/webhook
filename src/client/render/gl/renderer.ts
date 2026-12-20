@@ -67,6 +67,11 @@ export interface GLRendererOptions {
   forceLdr?: boolean;
   /** Check `gl.getError()` after every pass and log what it finds (slow). */
   debug?: boolean;
+  /**
+   * Tests only: build this layer list instead of the game's ten layers. Called
+   * at construction and again after every context restore (fresh objects each time).
+   */
+  layers?: () => Layer[];
 }
 
 /** Thrown by the GLRenderer constructor. */
@@ -328,18 +333,20 @@ export class GLRenderer implements GameRenderer {
     const st = new GLState(this.gl, { forceLdr: this.opts.forceLdr });
     const ctx = new Ctx(st, this.view);
     const block = new FrameBlock(st);
-    const layers: Layer[] = [
-      new Sky(),
-      new Backdrop(),
-      new Buildings(),
-      new Structures(),
-      new Street(),
-      new Props(),
-      new Actors(),
-      new Particles(),
-      new Weather(),
-      new Foreground(),
-    ];
+    const layers: Layer[] = this.opts.layers
+      ? this.opts.layers()
+      : [
+          new Sky(),
+          new Backdrop(),
+          new Buildings(),
+          new Structures(),
+          new Street(),
+          new Props(),
+          new Actors(),
+          new Particles(),
+          new Weather(),
+          new Foreground(),
+        ];
     for (const layer of layers) layer.init(ctx);
     const core: Core = { ctx, block, layers };
     this.core = core;
