@@ -19,7 +19,8 @@ src/client/    browser-only
   camera.ts      camera follow + screen<->world
   input.ts       pointer / keyboard / touch / gamepad -> sim InputEvents
   storage.ts     localStorage: settings, local PB per day
-  render/        Renderer (canvas 2D neon visuals)
+  render/        GameRenderer + createRenderer; gl/ = WebGL2 renderer (see docs/RENDERER.md),
+                 canvas2d.ts + layer files = Canvas 2D fallback; governor.ts = dynamic resolution
   audio.ts       AudioEngine (WebAudio synth sfx + generative music)
   api.ts         fetch wrappers for /api/*
   identity.ts    anonymous player id + secret token + nickname (localStorage)
@@ -61,7 +62,7 @@ Inputs for tick `t` are applied before step `t`. Tick 0 is the first input
 ## Game controller API (src/client/game.ts)
 
 ```ts
-const game = new Game(canvas, callbacks: GameCallbacks, settings: Settings, audio?: AudioEngine)
+const game = new Game(host: HTMLElement, callbacks: GameCallbacks, settings: Settings, audio?: AudioEngine)
 game.load(level)               // phase -> 'ready' (player on start roof)
 game.setGhosts(specs: GhostSpec[])
 game.restart()                 // back to 'ready' (also R key)
@@ -69,9 +70,16 @@ game.setPaused(bool)
 game.setSettings(settings)
 game.setInputEnabled(bool)     // false while a modal overlay is open
 game.getHud(): HudSnapshot     // read every animation frame by the HUD
-game.phase / game.level
+game.phase / game.level / game.rendererKind
 game.destroy()
 ```
+`host` is a positioned element the game fills. The Game mounts its own
+`<canvas>` inside it (pointer input is taken on the host): a canvas is locked
+to its first context type, so switching renderers means a fresh canvas. WebGL
+init failure or a context lost for good falls back to Canvas 2D on the spot;
+`settings.compatRenderer` forces the fallback. Quality: the frame-time governor
+lowers the render resolution first; if "high" is still too slow at the lowest
+resolution for a few seconds of play, that session drops to "low".
 Keyboard (handled by Game): Space/J hold = auto-aim grapple, R restart,
 Q/Backspace respawn, Esc/P -> `callbacks.onPauseRequest()`.
 On finish -> `callbacks.onFinish(result)`; the UI submits `result.inputs`.
@@ -79,7 +87,7 @@ On finish -> `callbacks.onFinish(result)`; the UI submits `result.inputs`.
 ## Renderer API (src/client/render/index.ts)
 
 ```ts
-const r = new Renderer(canvas)
+const r = createRenderer(canvas, { prefer: 'auto' })   // GameRenderer: WebGL2, or Canvas 2D fallback
 r.setLevel(level); r.setQuality('high'|'low'); r.resize(cssW, cssH, dpr)
 r.fx(ev: FxEvent)              // particles/flash for sim events
 r.render(frame: RenderFrame)   // draws everything incl. world-space HUD bits
