@@ -82,6 +82,12 @@ export function SettingsOverlay({ settings, onChange, name, onEditName, onClose 
             />
           </Row>
           <SwitchRow label={t("settings.shake")} checked={settings.screenShake} onChange={(v) => set("screenShake", v)} />
+          <SwitchRow
+            label={t("settings.compat")}
+            hint={t("settings.compatHint")}
+            checked={settings.compatRenderer}
+            onChange={(v) => set("compatRenderer", v)}
+          />
           <Row label={t("settings.language")}>
             <Segmented<Lang>
               label={t("settings.language")}

@@ -22,7 +22,7 @@ import {
 import type { AudioEngine } from "./audio";
 import { CameraRig } from "./camera";
 import { InputManager, type PressAim } from "./input";
-import { type GameRenderer, createRenderer } from "./render";
+import { type GameRenderer, type RendererKind, createRenderer } from "./render";
 import { ResolutionGovernor } from "./render/governor";
 import { getLocalBest } from "./storage";
 import type {
@@ -100,7 +100,9 @@ export class Game {
   phase: GamePhase = "loading";
   level: Level | null = null;
 
-  private readonly renderer: GameRenderer;
+  /** The canvas is owned by the Game: a canvas is locked to its first context type, so every renderer switch needs a fresh one. */
+  private canvas!: HTMLCanvasElement;
+  private renderer!: GameRenderer;
   /** Lowers the render resolution when frames run slow (keeps the sim untouched). */
   private readonly governor = new ResolutionGovernor();
   private readonly rig = new CameraRig();
@@ -147,14 +149,14 @@ export class Game {
   };
 
   constructor(
-    private readonly canvas: HTMLCanvasElement,
+    /** Positioned element the game fills; it receives the pointer input. */
+    private readonly host: HTMLElement,
     private readonly cb: GameCallbacks,
     private settings: Settings,
     private readonly audio?: AudioEngine,
   ) {
-    this.renderer = createRenderer(canvas);
-    this.renderer.setQuality(settings.quality);
-    this.input = new InputManager(canvas, {
+    this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
+    this.input = new InputManager(host, {
       press: (aim) => this.onPress(aim),
       release: () => this.queue(INPUT_RELEASE),
       restart: () => this.restart(),
@@ -170,7 +172,7 @@ export class Game {
     this.input.autoAimTouch = settings.autoAimTouch;
     if (typeof ResizeObserver !== "undefined") {
       this.ro = new ResizeObserver(() => this.resize());
-      this.ro.observe(canvas);
+      this.ro.observe(host);
     } else {
       window.addEventListener("resize", this.onWindowResize);
     }
@@ -245,9 +247,13 @@ export class Game {
 
   setSettings(settings: Settings): void {
     const qualityChanged = settings.quality !== this.settings.quality;
+    const rendererChanged = settings.compatRenderer !== this.settings.compatRenderer;
     this.settings = settings;
     this.input.autoAimTouch = settings.autoAimTouch;
-    if (qualityChanged) {
+    if (rendererChanged) {
+      this.governor.reset(true);
+      this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
+    } else if (qualityChanged) {
       this.renderer.setQuality(settings.quality);
       this.governor.reset(true);
       this.renderer.setResolutionScale(this.governor.scale);
@@ -277,9 +283,58 @@ export class Game {
     this.input.destroy();
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.renderer.destroy();
+    this.canvas.remove();
+  }
+
+  /** Which renderer is drawing right now. */
+  get rendererKind(): RendererKind {
+    return this.renderer.kind;
   }
 
   // ------------------------------------------------------------ internals
+
+  /**
+   * (Re)create the canvas and its renderer, then bring the new renderer to the current state.
+   * WebGL problems (no support, init failure, a context that never comes back) end on Canvas 2D.
+   */
+  private mountRenderer(prefer: "auto" | "canvas2d"): void {
+    this.renderer?.destroy();
+    this.canvas?.remove();
+    let canvas = this.createCanvas();
+    let renderer: GameRenderer;
+    try {
+      renderer = createRenderer(canvas, { prefer, onFatal: this.onRendererFatal });
+    } catch (err) {
+      if (prefer === "canvas2d") throw err;
+      console.warn("[webhook] WebGL renderer failed to start; using the Canvas 2D fallback.", err);
+      canvas.remove();
+      canvas = this.createCanvas();
+      renderer = createRenderer(canvas, { prefer: "canvas2d" });
+    }
+    this.canvas = canvas;
+    this.renderer = renderer;
+    renderer.setQuality(this.settings.quality);
+    renderer.setResolutionScale(this.governor.scale);
+    if (this.level) renderer.setLevel(this.level);
+    this.resize();
+  }
+
+  private createCanvas(): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none";
+    canvas.setAttribute("aria-hidden", "true");
+    this.host.appendChild(canvas);
+    return canvas;
+  }
+
+  /** The WebGL context was lost for good: carry on with Canvas 2D (outside the renderer's own call stack). */
+  private onRendererFatal = (): void => {
+    setTimeout(() => {
+      if (this.destroyed || this.renderer.kind !== "webgl") return;
+      console.warn("[webhook] WebGL context lost; switching to the Canvas 2D fallback.");
+      this.mountRenderer("canvas2d");
+    }, 0);
+  };
 
   private reset(): void {
     const level = this.level!;
@@ -310,7 +365,7 @@ export class Game {
   }
 
   private resize(): void {
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.host.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
     const maxDpr = this.settings.quality === "low" ? 1 : 2;

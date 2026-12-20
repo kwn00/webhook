@@ -94,6 +94,8 @@ export interface Settings {
   maxGhosts: number;
   quality: Quality;
   screenShake: boolean;
+  /** Use the Canvas 2D fallback renderer instead of WebGL (for broken GPUs/drivers). */
+  compatRenderer: boolean;
   lang: "ko" | "en";
 }
 
@@ -106,6 +108,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxGhosts: 3,
   quality: "high",
   screenShake: true,
+  compatRenderer: false,
   lang: "ko",
 };
 

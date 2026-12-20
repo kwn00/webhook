@@ -78,7 +78,8 @@ export function WebhookApp() {
   const touch = useMediaQuery("(pointer: coarse)");
   const portrait = useMediaQuery("(orientation: portrait) and (max-width: 900px)");
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** The Game mounts its own canvas in here (it may swap it when the renderer changes). */
+  const hostRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Game | null>(null);
   const audioRef = useRef<AudioEngine | null>(null);
   const runIdRef = useRef(0);
@@ -145,8 +146,8 @@ export function WebhookApp() {
   });
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const host = hostRef.current;
+    if (!host) return;
     const audio = new AudioEngine();
     // Order matters: unlock audio on every gesture, then let UI shortcuts claim keys before the Game sees them.
     const unlock = () => void audio.unlock();
@@ -158,7 +159,7 @@ export function WebhookApp() {
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", keyup, true);
     window.addEventListener("blur", forgetKeys);
-    const game = new Game(canvas, { onFinish: (r) => onFinish(r), onPauseRequest: () => onPauseRequest() }, initialSettings(), audio);
+    const game = new Game(host, { onFinish: (r) => onFinish(r), onPauseRequest: () => onPauseRequest() }, initialSettings(), audio);
     gameRef.current = game;
     audioRef.current = audio;
     return () => {
@@ -531,7 +532,7 @@ export function WebhookApp() {
   return (
     <UiContext value={ui}>
       <div className={styles.app} style={theme}>
-        <canvas ref={canvasRef} className={styles.canvas} role="img" aria-label={t("app.tagline")} />
+        <div ref={hostRef} className={styles.canvas} role="img" aria-label={t("app.tagline")} />
 
         {inRun && (
           <Hud

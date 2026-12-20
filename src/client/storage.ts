@@ -109,6 +109,7 @@ export function loadSettings(): Settings {
     maxGhosts: Math.round(num(r.maxGhosts, 0, 5, base.maxGhosts)),
     quality: r.quality === "low" || r.quality === "high" ? (r.quality as Quality) : base.quality,
     screenShake: bool(r.screenShake, base.screenShake),
+    compatRenderer: bool(r.compatRenderer, base.compatRenderer),
     lang: r.lang === "ko" || r.lang === "en" ? r.lang : base.lang,
   };
 }

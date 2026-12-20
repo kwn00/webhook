@@ -41,7 +41,8 @@ export class InputManager {
   private readonly ac = new AbortController();
 
   constructor(
-    private readonly canvas: HTMLCanvasElement,
+    /** Element that receives pointer input (the game's host; the canvas inside it is inert). */
+    private readonly canvas: HTMLElement,
     private readonly h: InputHandlers,
   ) {
     const sig = { signal: this.ac.signal };

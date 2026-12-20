@@ -138,6 +138,8 @@ const ko = {
   "settings.high": "높음",
   "settings.low": "낮음",
   "settings.shake": "화면 흔들림",
+  "settings.compat": "호환 그래픽 모드",
+  "settings.compatHint": "화면이 깨지거나 검게 나오면 켜 보세요",
   "settings.language": "언어",
   "settings.nickname": "닉네임",
 
@@ -310,6 +312,8 @@ const en: Record<MessageKey, string> = {
   "settings.high": "High",
   "settings.low": "Low",
   "settings.shake": "Screen shake",
+  "settings.compat": "Compatibility graphics",
+  "settings.compatHint": "Turn on if the picture looks broken or black",
   "settings.language": "Language",
   "settings.nickname": "Nickname",
 
