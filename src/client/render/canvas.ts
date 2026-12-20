@@ -1,4 +1,14 @@
-/** Offscreen canvas helpers shared by the render layers. */
+/**
+ * Offscreen canvas helpers shared by the render layers.
+ *
+ * Fill-rate notes (measured in Chrome's software canvas, which iOS-class CPU
+ * rasterizers resemble): the cheap per-pixel operations are an integer-aligned
+ * 1:1 blit at globalAlpha 1, an opaque solid fill, and a 1px-wide vertical
+ * strip stretched over a rectangle (each row becomes a solid span). Gradient
+ * shaders, filtered (scaled or sub-pixel) image draws, globalAlpha < 1 on
+ * images and 'lighter' compositing each cost several times more per pixel,
+ * so large areas avoid them.
+ */
 import { rgba } from "./theme";
 
 export function makeCanvas(w: number, h: number): HTMLCanvasElement {
@@ -8,10 +18,46 @@ export function makeCanvas(w: number, h: number): HTMLCanvasElement {
   return c;
 }
 
-export function context2d(c: HTMLCanvasElement): CanvasRenderingContext2D {
-  const ctx = c.getContext("2d");
+/**
+ * 2D context of an offscreen canvas. `opaque` (only honored by the first call
+ * for a canvas) lets the browser treat it as opaque: blitting it then needs no
+ * blending.
+ */
+export function context2d(c: HTMLCanvasElement, opaque = false): CanvasRenderingContext2D {
+  const ctx = opaque ? c.getContext("2d", { alpha: false }) : c.getContext("2d");
   if (!ctx) throw new Error("2D canvas context unavailable");
   return ctx;
+}
+
+/**
+ * Scale the alpha of everything already painted on `g`'s canvas by `a`
+ * (bakes a constant globalAlpha into a sprite: drawing a canvas with
+ * globalAlpha < 1 is several times slower than a plain blit in software
+ * canvas backends).
+ */
+export function fadeCanvas(g: CanvasRenderingContext2D, a: number): void {
+  if (a >= 1) return;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = "destination-in";
+  g.fillStyle = `rgba(0,0,0,${Math.max(0, a)})`;
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.restore();
+}
+
+/**
+ * 1 x n vertical gradient. Stretched over a rectangle with drawImage it is far
+ * cheaper per pixel than filling the rectangle with a CanvasGradient.
+ */
+export function vstrip(n: number, stops: readonly (readonly [number, string])[]): HTMLCanvasElement {
+  const c = makeCanvas(1, n);
+  const g = context2d(c);
+  const grad = g.createLinearGradient(0, 0, 0, n);
+  for (const [o, col] of stops) grad.addColorStop(o, col);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1, n);
+  return c;
 }
 
 /** Drop the backing store right away instead of waiting for GC (matters on iOS). */

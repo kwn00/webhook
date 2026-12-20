@@ -83,8 +83,17 @@ const r = new Renderer(canvas)
 r.setLevel(level); r.setQuality('high'|'low'); r.resize(cssW, cssH, dpr)
 r.fx(ev: FxEvent)              // particles/flash for sim events
 r.render(frame: RenderFrame)   // draws everything incl. world-space HUD bits
+r.setResolutionScale(0.5..1)   // dynamic resolution; r.resolutionScale / r.pixelSize
 r.destroy()
 ```
+The backing store is capped at 2560x1440 device pixels (bigger HiDPI screens
+render at a lower DPR). `render/governor.ts` (`ResolutionGovernor`) watches
+frame times while a run is active and steps the resolution scale down
+(1 → 0.85 → 0.72 → 0.6) when frames are slow, backs off when that doesn't
+help (e.g. a 30 fps cap) and probes back up when frames are fast. Game wires
+it; the simulation never depends on it. Canvas raster (not JS) dominates frame
+cost: prefer integer-aligned opaque blits and 1px strips over gradients,
+scaled/alpha image draws and `'lighter'` compositing (see `render/canvas.ts`).
 World: y grows downward, street at y=1500, buildings extend to y=2200.
 `camera.x/y` is the world point at screen center, `camera.zoom` CSS px per unit.
 

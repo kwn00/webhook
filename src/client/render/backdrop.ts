@@ -3,15 +3,19 @@
  * striped synthwave sun and three parallax skyline layers. Layers are painted
  * once into tiling offscreen canvases (haze, and on fog days the fog banks,
  * baked in) and always blitted 1:1 at whole device pixels — the cheapest blit
- * there is; they are re-painted only when the camera zoom drifts more than 25%
- * from the zoom they were made for. The sun sits in front of the far layer:
+ * there is — in column runs that skip the empty sky above the silhouettes;
+ * they are re-painted only when the camera zoom drifts more than 25% from the
+ * zoom they were made for. Sky, horizon glow and the band below the horizon
+ * share one opaque 1px column stretched over the screen, and the stars tile
+ * and sun sprite have the weather dimming baked in, so the whole backdrop is
+ * plain blits (see canvas.ts for why). The sun sits in front of the far layer:
  * that layer is nearly sky-colored, so behind it the disc looked cut by
  * invisible shapes.
  */
 import type { Level } from "@/game/level";
 import { Rng } from "@/game/rng";
 import type { Quality } from "../types";
-import { context2d, makeCanvas, releaseCanvas } from "./canvas";
+import { context2d, fadeCanvas, makeCanvas, releaseCanvas } from "./canvas";
 import { type Theme, mix, rgba } from "./theme";
 import type { View } from "./view";
 
@@ -50,10 +54,26 @@ const SUN_RISE = 0.78;
 const TOP = 150;
 /** Silhouettes continue this far below their base (windows and all), fading into haze. */
 const SKIRT = 300;
-/** Max device px per layer unit (distant layers may be a little soft). */
-const MAX_SCALE = 1.5;
+/**
+ * Max CSS px per layer unit (bounds tile memory: 1.5 device px per unit at DPR 2).
+ * Expressed in CSS px so a layer's on-screen size never depends on DPR or on the
+ * dynamic resolution scale (a governor step must not resize the skyline).
+ */
+const MAX_CSS_SCALE = 0.75;
 const AVIATION = "#ff3355";
 const TAU = Math.PI * 2;
+/** Width of the column runs a layer tile is blitted in (device px). */
+const RUN_W = 128;
+/**
+ * Adjacent columns are merged into one blit while that wastes fewer device px
+ * (empty sky blitted anyway) than this: about what one extra drawImage call
+ * costs, so small tiles ('low', phones) end up with a few blits per copy.
+ */
+const RUN_MERGE_PX = 24000;
+/** Sky column resolution: rows per screen device px, clamped. */
+const COLUMN_DENSITY = 0.5;
+const COLUMN_MIN = 128;
+const COLUMN_MAX = 1024;
 
 interface SkyLane {
   /** Height above the horizon as a fraction of the screen height. */
@@ -85,6 +105,8 @@ interface Layer {
   shapes: Float32Array;
   lights: Float32Array;
   tile: HTMLCanvasElement | null;
+  /** Blit runs over the tile: x, width and first painted row (device px), flattened. */
+  runs: Int32Array;
   /** Camera zoom the tile was painted for (it is always blitted 1:1). */
   zoom: number;
   dpr: number;
@@ -111,9 +133,18 @@ export class Backdrop {
   private sun: HTMLCanvasElement | null = null;
   private sunR = 0;
   private twinkles: Twinkle[] = [];
-  /** 1px-wide vertical gradients, stretched across the screen (cheaper than gradient fills). */
-  private skyStrip: HTMLCanvasElement | null = null;
-  private glowStrip: HTMLCanvasElement | null = null;
+  /**
+   * Opaque 1px-wide column holding the sky gradient (screen top -> horizon),
+   * the horizon glow and the flat band below the horizon, for the current
+   * horizon height. Stretched over the whole screen it is the first, and only
+   * full-screen, backdrop pass; it is repainted (1 x rows px) when the horizon moves.
+   */
+  private column: HTMLCanvasElement | null = null;
+  private columnRows = 0;
+  /** Horizon row the column was painted for (whole rows: about 2 device px). */
+  private columnKey = NaN;
+  private skyStops: [number, string][] = [];
+  private glowStops: [number, string][] = [];
   private horizonColor = "#000000";
   private startX = 0;
   private finishX = 1;
@@ -134,20 +165,19 @@ export class Backdrop {
     const rng = new Rng((level.seed ^ 0x5eed1e55) >>> 0);
     this.layers = LAYER_DEFS.map((def) => buildLayer(def, rng));
 
-    releaseCanvas(this.skyStrip);
-    releaseCanvas(this.glowStrip);
-    this.skyStrip = strip(256, [
+    this.skyStops = [
       [0, theme.skyTop],
       [0.55, mix(theme.skyTop, theme.skyBottom, 0.55)],
       [1, theme.skyBottom],
-    ]);
+    ];
     const glow = mix(theme.haze, "#ffffff", 0.2);
-    this.glowStrip = strip(128, [
+    this.glowStops = [
       [0, rgba(theme.haze, 0)],
       [0.75, rgba(theme.haze, 0.16)],
       [1, rgba(glow, 0.32)],
-    ]);
+    ];
     this.horizonColor = mix(theme.skyBottom, glow, 0.32);
+    this.columnKey = NaN;
     this.rebuildScreenAssets();
   }
 
@@ -165,7 +195,7 @@ export class Backdrop {
     const { cssW, cssH, dpr } = this;
     const rng = new Rng((this.seed ^ 0x57a25) >>> 0);
 
-    // Stars + film grain tile.
+    // Stars + film grain tile, with the weather dimming baked in.
     releaseCanvas(this.stars);
     const tileCss = 256;
     const st = makeCanvas(tileCss * dpr, tileCss * dpr);
@@ -185,7 +215,14 @@ export class Backdrop {
       sg.fill();
     }
     sg.globalAlpha = 1;
+    fadeCanvas(sg, this.weatherDim);
     this.stars = st;
+
+    releaseCanvas(this.column);
+    this.columnRows = Math.max(COLUMN_MIN, Math.min(COLUMN_MAX, Math.round(cssH * dpr * COLUMN_DENSITY)));
+    this.column = makeCanvas(1, this.columnRows);
+    context2d(this.column, true);
+    this.columnKey = NaN;
 
     this.twinkles = [];
     for (let i = 0; i < 16; i++) {
@@ -194,19 +231,47 @@ export class Backdrop {
 
     releaseCanvas(this.sun);
     this.sunR = Math.max(60, Math.min(220, Math.min(cssW, cssH) * 0.23));
-    this.sun = paintSun(Math.round(this.sunR * dpr), theme);
+    this.sun = paintSun(Math.round(this.sunR * dpr), theme, 0.4 + 0.6 * this.weatherDim);
+  }
+
+  /** Repaint the sky column for a horizon at `hRow` (column rows from the top). */
+  private paintColumn(hRow: number): void {
+    const c = this.column;
+    if (!c) return;
+    const g = context2d(c, true);
+    const rows = this.columnRows;
+    const sky = g.createLinearGradient(0, 0, 0, Math.max(1, hRow));
+    for (const [o, col] of this.skyStops) sky.addColorStop(o, col);
+    g.fillStyle = sky;
+    g.fillRect(0, 0, 1, Math.min(rows, hRow));
+    // Horizon glow: the half screen above the horizon.
+    const top = hRow - rows * 0.5;
+    const glow = g.createLinearGradient(0, top, 0, hRow);
+    for (const [o, col] of this.glowStops) glow.addColorStop(o, col);
+    g.fillStyle = glow;
+    g.fillRect(0, top, 1, hRow - top);
+    if (hRow < rows) {
+      g.fillStyle = this.horizonColor;
+      g.fillRect(0, hRow, 1, rows - hRow);
+    }
   }
 
   draw(v: View, t: number, quality: Quality): void {
     const theme = this.theme;
-    if (!theme || !this.skyStrip || !this.glowStrip) return;
+    const column = this.column;
+    if (!theme || !column) return;
     const g = this.ctx;
     const { cssW, cssH, dpr } = v;
     const horizon = this.layerBase(v, this.layers[0].def) - 0.04 * cssH;
     const hy = Math.max(8, Math.min(cssH * 1.5, horizon));
 
-    // Sky from the top of the screen down to the horizon.
-    g.drawImage(this.skyStrip, 0, 0, cssW, hy);
+    // Sky down to the horizon, horizon glow and the flat band below it: one opaque pass.
+    const key = Math.round((hy / cssH) * this.columnRows);
+    if (key !== this.columnKey) {
+      this.paintColumn(key);
+      this.columnKey = key;
+    }
+    g.drawImage(column, 0, 0, cssW, cssH);
 
     // Stars: 1:1 tiles at whole device pixels, slow drift.
     const stars = this.stars;
@@ -219,12 +284,10 @@ export class Backdrop {
       if (oy > 0) oy -= tile;
       const W = Math.round(cssW * dpr);
       g.setTransform(1, 0, 0, 1, 0, 0);
-      g.globalAlpha = this.weatherDim;
       for (let y = oy; y < hyDev; y += tile) {
         const h = Math.min(tile, hyDev - y);
         for (let x = ox; x < W; x += tile) g.drawImage(stars, 0, 0, tile, h, x, y, tile, h);
       }
-      g.globalAlpha = 1;
       v.screen(g);
     }
     if (quality === "high" && this.weatherDim > 0.5) {
@@ -243,14 +306,7 @@ export class Backdrop {
       g.globalAlpha = 1;
     }
 
-    // Horizon glow, then the flat band below the horizon.
-    const glowH = cssH * 0.5;
-    g.drawImage(this.glowStrip, 0, hy - glowH, cssW, glowH);
-    if (hy < cssH) {
-      g.fillStyle = this.horizonColor;
-      g.fillRect(0, hy, cssW, cssH - hy);
-    }
-
+    const high = quality === "high";
     let painted = false;
     for (let i = 0; i < this.layers.length; i++) {
       const l = this.layers[i];
@@ -260,10 +316,10 @@ export class Backdrop {
         this.paintLayer(l, i, v.zoom, dpr);
         painted = true;
       }
-      this.drawLayer(v, l, t);
+      this.drawLayer(v, l, t, high);
       if (i === 0) {
         this.drawSun(v, horizon);
-        this.drawSkyTraffic(v, t, hy);
+        if (high) this.drawSkyTraffic(v, t, hy);
       }
     }
   }
@@ -275,12 +331,11 @@ export class Backdrop {
     const g = this.ctx;
     const dpr = v.dpr;
     const p = clamp01((v.camX - this.startX) / (this.finishX - this.startX));
+    // The sprite is square but cropped below the horizon: center by its width.
     const sx = Math.round(v.cssW * (0.76 - 0.5 * p) * dpr - sun.width / 2);
-    const sy = Math.round((horizon - this.sunR * SUN_RISE) * dpr - sun.height / 2);
+    const sy = Math.round((horizon - this.sunR * SUN_RISE) * dpr - sun.width / 2);
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalAlpha = 0.4 + 0.6 * this.weatherDim;
     g.drawImage(sun, sx, sy);
-    g.globalAlpha = 1;
     v.screen(g);
   }
 
@@ -314,7 +369,7 @@ export class Backdrop {
     return v.cssH * 0.5 + v.shakeY + (def.base - CAM_REF - (v.camY - CAM_REF) * def.fy) * v.zoom;
   }
 
-  private drawLayer(v: View, layer: Layer, t: number): void {
+  private drawLayer(v: View, layer: Layer, t: number, high: boolean): void {
     const tile = layer.tile;
     if (!tile) return;
     const g = this.ctx;
@@ -322,6 +377,7 @@ export class Backdrop {
     const dpr = v.dpr;
     const s = layer.scale / dpr; // CSS px per layer unit
     const tw = tile.width;
+    const th = tile.height;
     const step = tw / dpr;
     let off = (-v.camX * def.f * v.zoom + v.shakeX) % step;
     if (off > 0) off -= step;
@@ -329,14 +385,29 @@ export class Backdrop {
     const W = Math.round(v.cssW * dpr);
     const H = Math.round(v.cssH * dpr);
     const top = Math.round((base - (TOP + def.maxH) * s) * dpr);
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    for (let x = Math.round(off * dpr); x < W; x += tw) g.drawImage(tile, x, top);
-    const below = top + tile.height;
-    if (below < H) {
-      g.fillStyle = layer.below;
-      g.fillRect(0, below, W, H - below);
+    if (top < H) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      const R = layer.runs;
+      for (let x = Math.round(off * dpr); x < W; x += tw) {
+        for (let k = 0; k < R.length; k += 3) {
+          const dx = x + R[k];
+          const w = R[k + 1];
+          if (dx >= W) break;
+          if (dx + w <= 0) continue;
+          const sy = R[k + 2];
+          const dy = top + sy;
+          if (dy >= H || sy >= th) continue;
+          g.drawImage(tile, R[k], sy, w, th - sy, dx, dy, w, th - sy);
+        }
+      }
+      const below = top + th;
+      if (below < H) {
+        g.fillStyle = layer.below;
+        g.fillRect(0, below, W, H - below);
+      }
+      v.screen(g);
     }
-    v.screen(g);
+    if (!high) return;
 
     // Blinking aviation lights on the tallest silhouettes.
     const L = layer.lights;
@@ -363,7 +434,7 @@ export class Backdrop {
     const theme = this.theme;
     if (!theme) return;
     const { def } = layer;
-    const sc = Math.min(MAX_SCALE, zoom * def.depth * dpr);
+    const sc = Math.min(MAX_CSS_SCALE, zoom * def.depth) * dpr;
     const w = Math.max(1, Math.round(def.tileW * sc));
     const h = Math.max(1, Math.ceil((TOP + def.maxH + SKIRT) * sc));
     let c = layer.tile;
@@ -412,6 +483,7 @@ export class Backdrop {
     g.fillRect(0, baseY, def.tileW, SKIRT + 1);
     if (this.fog && index > 0) paintFogBanks(g, def, baseY, theme.fog, new Rng((this.seed ^ (0xf09 + index * 0x9e37)) >>> 0));
     layer.tile = c;
+    layer.runs = blitRuns(layer, baseY, band, w / def.tileW, sc, w, h, this.fog && index > 0);
     layer.zoom = zoom;
     layer.dpr = dpr;
     layer.scale = sc;
@@ -424,24 +496,75 @@ export class Backdrop {
     this.layers = [];
     releaseCanvas(this.stars);
     releaseCanvas(this.sun);
-    releaseCanvas(this.skyStrip);
-    releaseCanvas(this.glowStrip);
+    releaseCanvas(this.column);
     this.stars = null;
     this.sun = null;
-    this.skyStrip = null;
-    this.glowStrip = null;
+    this.column = null;
+    this.columnKey = NaN;
   }
 }
 
-/** 1 x n vertical gradient canvas. */
-function strip(n: number, stops: [number, string][]): HTMLCanvasElement {
-  const c = makeCanvas(1, n);
-  const g = context2d(c);
-  const grad = g.createLinearGradient(0, 0, 0, n);
-  for (const [o, col] of stops) grad.addColorStop(o, col);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 1, n);
-  return c;
+/**
+ * Column runs to blit a layer tile with: everything above a run's first
+ * painted row is empty sky. Rows come from the same geometry paintLayer
+ * draws (silhouettes with spires and rim stroke, the haze band, fog banks),
+ * conservatively rounded outward. Flattened as x, width, first row.
+ */
+function blitRuns(layer: Layer, baseY: number, band: number, sx: number, sy: number, w: number, h: number, fogBanks: boolean): Int32Array {
+  const { def } = layer;
+  const n = Math.max(1, Math.ceil(w / RUN_W));
+  // Haze band (spans the whole tile, from alpha 0 at its top).
+  const tops = new Float64Array(n).fill(baseY - band);
+  const mark = (x0: number, x1: number, y: number) => {
+    // Layer units -> run columns.
+    const c0 = Math.max(0, Math.floor((x0 * sx - 2) / RUN_W));
+    const c1 = Math.min(n - 1, Math.floor((x1 * sx + 2) / RUN_W));
+    for (let c = c0; c <= c1; c++) if (y < tops[c]) tops[c] = y;
+  };
+  const S = layer.shapes;
+  // Rim stroke, its miter spike on spires (miterLimit 10 x half the 1.2px line) and antialiasing.
+  const rim = 7 / sy;
+  for (let k = 0; k < S.length; k += SHAPE_STRIDE) {
+    const bw = S[k + 1];
+    const shape = S[k + 3];
+    const spire = shape === 2 ? 0.5 * Math.min(TOP, bw * 0.9) : 0;
+    const y = baseY - S[k + 2] - spire - rim;
+    for (let wrap = 0; wrap < 2; wrap++) {
+      const x = S[k] - wrap * def.tileW;
+      if (x + bw <= 0 && wrap === 1) continue;
+      mark(x - rim, x + bw + rim, y);
+    }
+  }
+  if (fogBanks) {
+    // paintFogBanks: banks reach at most maxH * 0.6 + (maxH * 0.26 + 40) above the base.
+    const y = baseY - def.maxH * 0.86 - 40;
+    mark(0, def.tileW, y);
+  }
+  const runs: number[] = [];
+  let start = 0;
+  let lo = tops[0];
+  /** Empty px the current run blits because it starts at its highest column's row. */
+  let waste = 0;
+  const flush = (end: number) => {
+    const x = start * RUN_W;
+    const row = Math.max(0, Math.min(h, Math.floor(lo * sy) - 1));
+    runs.push(x, Math.min(w, end * RUN_W) - x, row);
+  };
+  for (let c = 1; c < n; c++) {
+    const tc = tops[c];
+    const extra = tc >= lo ? (tc - lo) * sy * RUN_W : (lo - tc) * sy * RUN_W * (c - start);
+    if (waste + extra <= RUN_MERGE_PX) {
+      waste += extra;
+      if (tc < lo) lo = tc;
+      continue;
+    }
+    flush(c);
+    start = c;
+    lo = tc;
+    waste = 0;
+  }
+  flush(n);
+  return Int32Array.from(runs);
 }
 
 function clamp01(v: number): number {
@@ -465,7 +588,17 @@ function buildLayer(def: LayerDef, rng: Rng): Layer {
     }
     x += w + (rng.chance(0.3) ? rng.range(10, 60) : rng.range(-30, 4));
   }
-  return { def, shapes: Float32Array.from(shapes), lights: Float32Array.from(lights), tile: null, zoom: 0, dpr: 0, scale: 1, below: "#000000" };
+  return {
+    def,
+    shapes: Float32Array.from(shapes),
+    lights: Float32Array.from(lights),
+    tile: null,
+    runs: new Int32Array(0),
+    zoom: 0,
+    dpr: 0,
+    scale: 1,
+    below: "#000000",
+  };
 }
 
 function paintSilhouette(
@@ -569,11 +702,15 @@ function paintFogBanks(g: CanvasRenderingContext2D, def: LayerDef, baseY: number
   }
 }
 
-/** Striped synthwave disc with a soft halo, `r` in device px. */
-function paintSun(r: number, theme: Theme): HTMLCanvasElement {
+/**
+ * Striped synthwave disc with a soft halo, `r` in device px, faded to `alpha`.
+ * Square `size` wide, but only as tall as its visible part: everything below
+ * the horizon is erased, so those rows are cropped.
+ */
+function paintSun(r: number, theme: Theme, alpha: number): HTMLCanvasElement {
   const pad = r * 0.75;
   const size = Math.ceil((r + pad) * 2);
-  const c = makeCanvas(size, size);
+  const c = makeCanvas(size, Math.min(size, Math.ceil(size / 2 + r * (SUN_RISE + 0.12)) + 2));
   const g = context2d(c);
   const cx = size / 2;
   const cy = size / 2;
@@ -611,5 +748,6 @@ function paintSun(r: number, theme: Theme): HTMLCanvasElement {
   g.fillStyle = fade;
   g.fillRect(0, horizon - r * 0.35, size, size);
   g.globalCompositeOperation = "source-over";
+  fadeCanvas(g, alpha);
   return c;
 }

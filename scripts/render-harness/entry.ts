@@ -2,9 +2,13 @@
  * Browser entry for the renderer harness (bundled by run.mjs with esbuild).
  *
  * Builds a day's level, lets `planBot` play it, then re-steps the recorded
- * inputs with fx enabled to drive the real Renderer: follow camera, a ghost
- * built from a second bot run via `simulateRun(..., { trajectory: true })`,
- * and a manual aim reticle. Exposes `window.harness` for Playwright.
+ * inputs with fx enabled to drive the real Renderer: the game's follow camera
+ * (`CameraRig`), a ghost built from a second bot run via
+ * `simulateRun(..., { trajectory: true })`, and a manual aim reticle. Exposes
+ * `window.harness` for Playwright.
+ *
+ * `bench`, `profile` and `pace` hand the renderer the same DPR the game does
+ * (device DPR capped at 1 on 'low', 2 on 'high'; see Game.resize).
  */
 import { HOOK_RANGE, STREET_Y, TICK_RATE } from "@/game/constants";
 import { planBot, playBot } from "@/game/bot";
@@ -12,8 +16,10 @@ import { getLevel } from "@/game/generator";
 import type { Level } from "@/game/level";
 import { InputFeeder, type Trajectory, simulateRun } from "@/game/replay";
 import { type InputEvent, type SimState, createSim, raycast, step } from "@/game/sim";
+import { CameraRig } from "@/client/camera";
 import { Renderer } from "@/client/render";
-import type { AimView, Camera, GhostView, PlayerView, Quality, RenderFrame } from "@/client/types";
+import { ResolutionGovernor } from "@/client/render/governor";
+import type { AimView, GhostView, PlayerView, Quality, RenderFrame } from "@/client/types";
 
 interface SetupInfo {
   day: string;
@@ -35,7 +41,37 @@ interface BenchResult {
   p95Ms: number;
 }
 
+interface PaceResult {
+  quality: Quality;
+  frames: number;
+  /** requestAnimationFrame deltas (ms): real frame pacing, including raster and compositing. */
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  /** Frames that took longer than 1.5 / 2 vsync intervals. */
+  over25: number;
+  over34: number;
+  /** Mean / p95 time inside render() (command recording only). */
+  renderMs: number;
+  renderP95Ms: number;
+  /** With the governor: final render scale, its changes ("<s>s:<scale>") and the stats above cover the second half only. */
+  scale: number;
+  scaleChanges: string[];
+}
+
 const STEPS_PER_FRAME = 2; // 120 Hz sim, 60 fps rendering
+const MAX_STEPS = 30;
+
+/** DPR the game hands the renderer (Game.resize). */
+function gameDpr(deviceDpr: number, q: Quality): number {
+  return Math.min(deviceDpr, q === "low" ? 1 : 2);
+}
+
+function percentile(sorted: number[], p: number): number {
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
+}
 
 /** Renderer layers (private fields) and the per-frame methods `profile` times. */
 const PROFILED: [string, string[]][] = [
@@ -62,8 +98,7 @@ class Session {
   private feeder!: InputFeeder;
   private ringsUsed!: Uint8Array;
   private t = 0;
-  private readonly cam: Camera = { x: 0, y: 0, zoom: 1, shakeX: 0, shakeY: 0 };
-  private shake = 0;
+  private readonly rig = new CameraRig();
   private ghosts: GhostView[] = [
     { id: "leader", name: "NEON_RAVEN", color: "#ffd84d", x: 0, y: 0, hx: NaN, hy: NaN, alpha: 1 },
     { id: "pb", name: "내 기록", color: "#7dfcff", x: 0, y: 0, hx: NaN, hy: NaN, alpha: 1 },
@@ -74,7 +109,7 @@ class Session {
     readonly canvas: HTMLCanvasElement,
     private cssW: number,
     private cssH: number,
-    dpr: number,
+    private readonly dpr: number,
   ) {
     this.level = getLevel(day);
     const bot = planBot(this.level);
@@ -87,6 +122,7 @@ class Session {
     this.renderer = new Renderer(canvas);
     this.renderer.setLevel(this.level);
     this.renderer.resize(cssW, cssH, dpr);
+    this.rig.resize(cssW, cssH);
     this.restart();
   }
 
@@ -95,60 +131,45 @@ class Session {
     this.feeder = new InputFeeder(this.events);
     this.ringsUsed = this.sim.ringsUsed;
     this.t = 1000;
-    this.snapCamera();
+    this.rig.snap(this.sim.x, this.sim.y);
   }
 
   get tick(): number {
     return this.sim.tick;
   }
 
-  private baseZoom(): number {
-    return Math.min(this.cssH / 950, this.cssW / 1350);
-  }
-
-  private snapCamera(): void {
-    const s = this.sim;
-    this.cam.zoom = this.baseZoom();
-    this.cam.x = s.x + this.cssW / this.cam.zoom * 0.12;
-    this.cam.y = Math.min(s.y, STREET_Y + 120 - (this.cssH / this.cam.zoom) * 0.5);
-  }
-
-  private follow(dt: number): void {
-    const s = this.sim;
-    const speed = Math.sqrt(s.vx * s.vx + s.vy * s.vy);
-    const z = this.baseZoom() * (1 - 0.16 * Math.min(1, speed / 2200));
-    this.cam.zoom += (z - this.cam.zoom) * (1 - Math.exp(-dt * 2.5));
-    const viewW = this.cssW / this.cam.zoom;
-    const viewH = this.cssH / this.cam.zoom;
-    const tx = s.x + viewW * 0.12 + Math.max(-260, Math.min(420, s.vx * 0.32));
-    let ty = s.y + Math.max(-200, Math.min(240, s.vy * 0.18)) - viewH * 0.06;
-    ty = Math.min(ty, STREET_Y + 120 - viewH * 0.5);
-    this.cam.x += (tx - this.cam.x) * (1 - Math.exp(-dt * 5.5));
-    this.cam.y += (ty - this.cam.y) * (1 - Math.exp(-dt * 4.5));
-    this.shake *= Math.exp(-dt * 9);
-    this.cam.shakeX = (Math.random() - 0.5) * this.shake;
-    this.cam.shakeY = (Math.random() - 0.5) * this.shake;
+  /** Same quality + DPR handling as Game.setSettings / Game.resize. */
+  setQuality(q: Quality): void {
+    this.renderer.setQuality(q);
+    this.renderer.resize(this.cssW, this.cssH, gameDpr(this.dpr, q));
   }
 
   /** Advance one rendered frame (2 sim ticks), feeding fx to the renderer. */
   advance(): void {
+    this.stepTicks(STEPS_PER_FRAME, STEPS_PER_FRAME / TICK_RATE);
+  }
+
+  /** Advance `ticks` sim steps over `dt` seconds of display time. */
+  private stepTicks(ticks: number, dt: number): void {
     const s = this.sim;
-    for (let k = 0; k < STEPS_PER_FRAME; k++) {
+    for (let k = 0; k < ticks; k++) {
       if (s.finished || s.timedOut) break;
       step(this.level, s, this.feeder.at(s.tick));
       const fx = s.fx;
       if (fx) {
         for (const ev of fx) {
           this.renderer.fx(ev);
-          if (ev.type === "fall") this.shake = 14;
-          else if (ev.type === "bump") this.shake = Math.max(this.shake, 6);
+          // Same shake amounts as Game.shakeFor.
+          if (ev.type === "fall") this.rig.addShake(9);
+          else if (ev.type === "bump") this.rig.addShake(3 + ev.power * 10);
+          else if (ev.type === "land") this.rig.addShake(2 + ev.power * 8);
+          else if (ev.type === "ring") this.rig.addShake(2.5);
         }
         fx.length = 0;
       }
     }
-    const dt = STEPS_PER_FRAME / TICK_RATE;
     this.t += dt;
-    this.follow(dt);
+    this.rig.follow(s.x, s.y, s.vx, s.vy, dt);
   }
 
   frame(): RenderFrame {
@@ -173,7 +194,7 @@ class Session {
     return {
       t: this.t,
       dt: STEPS_PER_FRAME / TICK_RATE,
-      camera: this.cam,
+      camera: this.rig.cam,
       level: this.level,
       player,
       aim: this.aim(s),
@@ -257,7 +278,7 @@ class Session {
   splash(): void {
     const s = this.sim;
     this.renderer.fx({ type: "fall", x: s.x, y: STREET_Y, x2: 0, y2: 0, power: 0.8, index: -1 });
-    this.shake = 14;
+    this.rig.addShake(14);
     for (let i = 0; i < 5; i++) {
       this.advance();
       this.render();
@@ -265,7 +286,7 @@ class Session {
   }
 
   bench(frames: number, quality: Quality): BenchResult {
-    this.renderer.setQuality(quality);
+    this.setQuality(quality);
     const g = this.canvas.getContext("2d") as CanvasRenderingContext2D;
     const samples: number[] = [];
     let renderSum = 0;
@@ -296,7 +317,7 @@ class Session {
    * so compare layers against each other rather than against `bench`.
    */
   profile(frames: number, quality: Quality): Record<string, number> {
-    this.renderer.setQuality(quality);
+    this.setQuality(quality);
     const g = this.canvas.getContext("2d") as CanvasRenderingContext2D;
     const totals: Record<string, number> = {};
     const restore: (() => void)[] = [];
@@ -333,6 +354,79 @@ class Session {
     return totals;
   }
 
+  /**
+   * Real-time play for `seconds`: requestAnimationFrame drives the sim with the
+   * game's fixed-step accumulator, so the measured rAF deltas include raster,
+   * compositing and anything else the browser does per frame.
+   */
+  pace(seconds: number, quality: Quality, governed = false): Promise<PaceResult> {
+    this.setQuality(quality);
+    this.renderer.setResolutionScale(1);
+    const gov = governed ? new ResolutionGovernor() : null;
+    const changes: string[] = [];
+    const deltas: number[] = [];
+    const renders: number[] = [];
+    const tickDt = 1 / TICK_RATE;
+    let acc = 0;
+    let last = 0;
+    let start = 0;
+    return new Promise((resolve) => {
+      const frame = (now: number) => {
+        if (!last) {
+          last = start = now;
+          requestAnimationFrame(frame);
+          return;
+        }
+        const ms = now - last;
+        // Governed runs judge the second half, once the governor has settled.
+        if (!gov || now - start >= seconds * 500) deltas.push(ms);
+        last = now;
+        if (gov && gov.update(ms, true)) {
+          this.renderer.setResolutionScale(gov.scale);
+          changes.push(`${((now - start) / 1000).toFixed(1)}s:${gov.scale}`);
+        }
+        const dt = Math.min(0.1, ms / 1000);
+        acc += dt;
+        let n = 0;
+        while (acc >= tickDt && n < MAX_STEPS) {
+          acc -= tickDt;
+          n++;
+        }
+        if (n === MAX_STEPS) acc = 0;
+        if (this.sim.finished || this.sim.timedOut) this.restart();
+        this.stepTicks(n, dt);
+        const f = this.frame();
+        f.dt = dt;
+        const t0 = performance.now();
+        this.renderer.render(f);
+        if (!gov || now - start >= seconds * 500) renders.push(performance.now() - t0);
+        if (now - start < seconds * 1000) {
+          requestAnimationFrame(frame);
+          return;
+        }
+        const sorted = [...deltas].sort((a, b) => a - b);
+        const rs = [...renders].sort((a, b) => a - b);
+        resolve({
+          quality,
+          frames: deltas.length,
+          avgMs: deltas.reduce((a, b) => a + b, 0) / deltas.length,
+          p50Ms: percentile(sorted, 0.5),
+          p95Ms: percentile(sorted, 0.95),
+          p99Ms: percentile(sorted, 0.99),
+          maxMs: sorted[sorted.length - 1],
+          over25: deltas.filter((d) => d > 25).length,
+          over34: deltas.filter((d) => d > 34).length,
+          renderMs: renders.reduce((a, b) => a + b, 0) / renders.length,
+          renderP95Ms: percentile(rs, 0.95),
+          scale: this.renderer.resolutionScale,
+          scaleChanges: changes,
+        });
+        this.renderer.setResolutionScale(1);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
   /** Ticks of notable moments, found by a silent pre-pass. */
   marks(): Record<string, number> {
     const s = createSim(this.level, true);
@@ -365,7 +459,7 @@ const harness = {
     session?.renderer.destroy();
     const canvas = document.getElementById("c") as HTMLCanvasElement;
     session = new Session(day, canvas, cssW, cssH, dpr);
-    session.renderer.setQuality(quality);
+    session.setQuality(quality);
     const lv = session.level;
     return {
       day,
@@ -389,7 +483,7 @@ const harness = {
     session?.zip();
   },
   setQuality(q: Quality): void {
-    session?.renderer.setQuality(q);
+    session?.setQuality(q);
     session?.render();
   },
   bench(frames: number, quality: Quality): BenchResult {
@@ -399,6 +493,21 @@ const harness = {
   profile(frames: number, quality: Quality): Record<string, number> {
     if (!session) throw new Error("setup() first");
     return session.profile(frames, quality);
+  },
+  pace(seconds: number, quality: Quality, governed = false): Promise<PaceResult> {
+    if (!session) throw new Error("setup() first");
+    return session.pace(seconds, quality, governed);
+  },
+  /** Turn renderer layer calls (`"post.draw,buildings.draw"`) into no-ops. */
+  skip(list: string): void {
+    if (!session) throw new Error("setup() first");
+    const layers = session.renderer as unknown as Record<string, Record<string, unknown>>;
+    for (const key of list.split(",")) {
+      const [layer, method] = key.split(".");
+      const obj = layers[layer];
+      if (!obj || typeof obj[method] !== "function") throw new Error(`unknown layer call ${key}`);
+      obj[method] = () => {};
+    }
   },
 };
 

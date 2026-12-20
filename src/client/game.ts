@@ -23,6 +23,7 @@ import type { AudioEngine } from "./audio";
 import { CameraRig } from "./camera";
 import { InputManager, type PressAim } from "./input";
 import { Renderer } from "./render";
+import { ResolutionGovernor } from "./render/governor";
 import { getLocalBest } from "./storage";
 import type {
   AimView,
@@ -100,6 +101,8 @@ export class Game {
   level: Level | null = null;
 
   private readonly renderer: Renderer;
+  /** Lowers the render resolution when frames run slow (keeps the sim untouched). */
+  private readonly governor = new ResolutionGovernor();
   private readonly rig = new CameraRig();
   private readonly input: InputManager;
   private readonly ro: ResizeObserver | null = null;
@@ -246,6 +249,8 @@ export class Game {
     this.input.autoAimTouch = settings.autoAimTouch;
     if (qualityChanged) {
       this.renderer.setQuality(settings.quality);
+      this.governor.reset(true);
+      this.renderer.setResolutionScale(this.governor.scale);
       this.resize();
     }
   }
@@ -293,6 +298,7 @@ export class Game {
     this.pbTimeMs = pbOk ? pb.timeMs : null;
     // Restarts are instant: the player must be on screen (and mouse aim relative to it) at once.
     this.rig.snap(level.start.x, level.start.y);
+    this.governor.reset();
     this.setPhase("ready");
   }
 
@@ -311,6 +317,7 @@ export class Game {
     const dpr = Math.min(maxDpr, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
     this.rig.resize(w, h);
     this.renderer.resize(w, h, dpr);
+    this.governor.reset();
   }
 
   private onWindowResize = (): void => this.resize();
@@ -498,8 +505,11 @@ export class Game {
   private frame = (now: number): void => {
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.1, Math.max(0, (now - this.lastFrame) / 1000));
+    const rawMs = now - this.lastFrame;
+    const dt = Math.min(0.1, Math.max(0, rawMs / 1000));
     this.lastFrame = now;
+    const measuring = this.phase === "running" && !this.paused && !document.hidden;
+    if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
     this.input.pollGamepad();
 
     const level = this.level;

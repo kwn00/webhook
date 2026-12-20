@@ -1,8 +1,11 @@
 /**
  * Screen-space finishing: speed lines, fx flash, street-danger glow, and (on
- * 'high') a pre-rendered vignette + scanline overlay blitted 1:1 each frame.
+ * 'high') a pre-rendered overlay blitted 1:1 each frame: vignette + scanlines,
+ * with the fog-day veil baked in. 'low' has no overlay and draws the veil as
+ * a single solid fill instead.
  */
 import { STREET_Y } from "@/game/constants";
+import type { Weather as WeatherKind } from "@/game/level";
 import type { PlayerView, Quality } from "../types";
 import { context2d, makeCanvas, releaseCanvas } from "./canvas";
 import { DANGER, type Theme, rgba } from "./theme";
@@ -13,6 +16,14 @@ const SPEED_MIN = 1400;
 const SPEED_FULL = 2500;
 /** Height above the street where the falling-danger glow starts. */
 const DANGER_DIST = 320;
+/** Fog days: the whole screen sinks into the fog by this much. */
+const FOG_VEIL = 0.1;
+/**
+ * Flashes at least this strong are additive; the faint tail is alpha-blended,
+ * which looks the same at that strength and avoids a full-screen 'lighter'
+ * fill (several times slower in software canvases) for most of a flash.
+ */
+const FLASH_ADDITIVE = 0.05;
 
 export class Post {
   private overlay: HTMLCanvasElement | null = null;
@@ -21,6 +32,8 @@ export class Post {
   private ly = new Float32Array(SPEED_LINES);
   private ll = new Float32Array(SPEED_LINES);
   private theme: Theme | null = null;
+  /** Fog-day veil color (null on other days). */
+  private veil: string | null = null;
   private cssW = 1;
   private cssH = 1;
   private dpr = 1;
@@ -28,8 +41,13 @@ export class Post {
 
   constructor(private readonly ctx: CanvasRenderingContext2D) {}
 
-  setLevel(theme: Theme): void {
+  setLevel(theme: Theme, weather: WeatherKind): void {
     this.theme = theme;
+    const veil = weather === "fog" ? theme.fog : null;
+    if (veil !== this.veil) {
+      this.veil = veil;
+      this.paintOverlay();
+    }
   }
 
   setQuality(q: Quality): void {
@@ -69,6 +87,13 @@ export class Post {
     c.width = W;
     c.height = H;
     const g = context2d(c);
+    g.clearRect(0, 0, W, H);
+    if (this.veil) {
+      g.globalAlpha = FOG_VEIL;
+      g.fillStyle = this.veil;
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
     const cx = W / 2;
     const cy = H / 2;
     const r = Math.sqrt(cx * cx + cy * cy);
@@ -109,18 +134,25 @@ export class Post {
     }
 
     if (flash > 0) {
-      g.globalCompositeOperation = "lighter";
+      const additive = flash >= FLASH_ADDITIVE;
+      if (additive) g.globalCompositeOperation = "lighter";
       g.globalAlpha = flash;
       g.fillStyle = flashColor;
       g.fillRect(0, 0, W, H);
       g.globalAlpha = 1;
-      g.globalCompositeOperation = "source-over";
+      if (additive) g.globalCompositeOperation = "source-over";
     }
 
     if (this.overlay) {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.drawImage(this.overlay, 0, 0);
       v.screen(g);
+    } else if (this.veil) {
+      // 'low': no overlay to bake the fog veil into; a plain solid-color fill is the cheapest full-screen pass.
+      g.globalAlpha = FOG_VEIL;
+      g.fillStyle = this.veil;
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
     }
   }
 

@@ -1,11 +1,12 @@
 /**
  * Course props: hover drones (anchors), boost rings, checkpoint beams and the
- * finish arch.
+ * finish arch. Beams are pre-rendered 1px gradient strips stretched with
+ * drawImage over their visible rows only (they are screen-tall).
  */
 import { HOOK_RANGE, PLAYER_RADIUS, RING_RADIUS } from "@/game/constants";
 import type { Level } from "@/game/level";
 import type { RenderFrame } from "../types";
-import { context2d, makeCanvas, releaseCanvas } from "./canvas";
+import { context2d, makeCanvas, releaseCanvas, vstrip } from "./canvas";
 import { font } from "./text";
 import { type Theme, mix, rgba } from "./theme";
 import type { View } from "./view";
@@ -16,6 +17,9 @@ const DRONE_H = 30;
 const RING_SPRITE_SCALE = 2.5;
 const RING_PAD = 26;
 const BEAM_H = 1700;
+/** Beam opacity at the roof (fading to 0 at the top). */
+const BEAM_TODO_A = 0.55;
+const BEAM_DONE_A = 0.3;
 const RING_FADE = 0.45;
 const CP_FLASH = 0.8;
 const ARCH_SCALE = 2;
@@ -40,10 +44,14 @@ export class Props {
   private cpRoof: number[] = [];
   private cpFlashAt: number[] = [];
   private cpLabels: string[] = [];
-  private beamTodo: CanvasGradient[] = [];
-  private beamDone: CanvasGradient[] = [];
+  /** Beam gradients, top (transparent) -> roof. */
+  private beamTodo: HTMLCanvasElement | null = null;
+  private beamDone: HTMLCanvasElement | null = null;
   private finishRoof = 0;
   private finishFlashAt = -10;
+  /** Scratch: drones drawn this frame (anchor index, bobbed y), sized per level. */
+  private visDrones = new Int32Array(0);
+  private visDroneY = new Float64Array(0);
 
   constructor(private readonly ctx: CanvasRenderingContext2D) {}
 
@@ -57,20 +65,22 @@ export class Props {
     this.drones = [paintDrone(theme, 0), paintDrone(theme, 1)];
     this.ring = paintRing(theme);
     this.ringUsedAt = new Float64Array(level.rings.length).fill(NaN);
+    if (this.visDrones.length < level.anchors.length) {
+      this.visDrones = new Int32Array(level.anchors.length);
+      this.visDroneY = new Float64Array(level.anchors.length);
+    }
 
-    const g = this.ctx;
     this.cpRoof = level.checkpoints.map((c) => c.spawnY + PLAYER_RADIUS + 1);
     this.cpFlashAt = level.checkpoints.map(() => -10);
     this.cpLabels = level.checkpoints.map((_, i) => `CP${i + 1}`);
-    const beam = (roof: number, color: string, a: number) => {
-      const gr = g.createLinearGradient(0, roof, 0, roof - BEAM_H);
-      gr.addColorStop(0, rgba(color, a));
-      gr.addColorStop(0.25, rgba(color, a * 0.45));
-      gr.addColorStop(1, rgba(color, 0));
-      return gr;
-    };
-    this.beamTodo = this.cpRoof.map((r) => beam(r, theme.accent, 0.55));
-    this.beamDone = this.cpRoof.map((r) => beam(r, theme.primary, 0.3));
+    const beam = (color: string, a: number) =>
+      vstrip(256, [
+        [0, rgba(color, 0)],
+        [0.75, rgba(color, a * 0.45)],
+        [1, rgba(color, a)],
+      ]);
+    this.beamTodo = beam(theme.accent, BEAM_TODO_A);
+    this.beamDone = beam(theme.primary, BEAM_DONE_A);
 
     this.finishRoof = roofAt(level, level.finishX);
     this.arch = paintArch(theme);
@@ -92,19 +102,27 @@ export class Props {
     if (!level || !th) return;
     const g = this.ctx;
     const t = frame.t;
+    const todo = this.beamTodo;
+    const doneBeam = this.beamDone;
     g.globalCompositeOperation = "lighter";
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cx = level.checkpoints[i].x;
-      if (cx < v.x0 - 120 || cx > v.x1 + 120) continue;
+      if (cx < v.x0 - 120 || cx > v.x1 + 120 || !todo || !doneBeam) continue;
       const roof = this.cpRoof[i];
       const done = frame.checkpoint >= i;
       const u = (t - this.cpFlashAt[i]) / CP_FLASH;
       const flash = u >= 0 && u < 1 ? 1 - u : 0;
       const half = 24 + flash * 50;
-      g.fillStyle = done ? this.beamDone[i] : this.beamTodo[i];
-      g.globalAlpha = Math.min(1, (done ? 0.8 : 0.85 + 0.15 * Math.sin(t * 4 + i)) + flash);
-      g.fillRect(cx - half, roof - BEAM_H, half * 2, BEAM_H);
-      g.fillRect(cx - half * 0.25, roof - BEAM_H, half * 0.5, BEAM_H);
+      const beam = done ? doneBeam : todo;
+      const top = Math.max(roof - BEAM_H, v.y0 - 10);
+      if (top < roof) {
+        // Visible part only: crop the strip to the rows on screen.
+        const sy = ((top - (roof - BEAM_H)) / BEAM_H) * beam.height;
+        const sh = beam.height - sy;
+        g.globalAlpha = Math.min(1, (done ? 0.8 : 0.85 + 0.15 * Math.sin(t * 4 + i)) + flash);
+        g.drawImage(beam, 0, sy, 1, sh, cx - half, top, half * 2, roof - top);
+        g.drawImage(beam, 0, sy, 1, sh, cx - half * 0.25, top, half * 0.5, roof - top);
+      }
       g.fillStyle = done ? th.primaryHot : th.accentHot;
       g.globalAlpha = 0.9;
       g.beginPath();
@@ -216,7 +234,12 @@ export class Props {
     const sw = DRONE_W;
     const sh = DRONE_H;
     const live = !p.respawning && frame.phase !== "finished";
+    const vis = this.visDrones;
+    const visY = this.visDroneY;
+    let n = 0;
 
+    // Glows and magnet rings for every drone in one 'lighter' pass, then the bodies.
+    g.globalCompositeOperation = "lighter";
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
       if (a.x < v.x0 - 80 || a.x > v.x1 + 80 || a.y < v.y0 - 80 || a.y > v.y1 + 80) continue;
@@ -226,8 +249,10 @@ export class Props {
       const hooked = p.hooked && Math.abs(p.hookX - a.x) < 0.5 && Math.abs(p.hookY - a.y) < 0.5;
       const bob = hooked ? 0 : Math.sin(t * 2.1 + i * 1.7) * 2.5;
       const y = a.y + bob;
+      vis[n] = i;
+      visY[n] = y;
+      n++;
 
-      g.globalCompositeOperation = "lighter";
       const gs = hooked ? 150 : inRange ? 120 : 80;
       g.globalAlpha = hooked ? 1 : inRange ? 0.85 : 0.4;
       g.drawImage(glow, a.x - gs / 2, y - gs / 2, gs, gs);
@@ -250,9 +275,12 @@ export class Props {
         g.arc(a.x, y, 24, 0, Math.PI * 2);
         g.stroke();
       }
-      g.globalCompositeOperation = "source-over";
-      g.globalAlpha = 1;
-      g.drawImage(sprite, a.x - sw / 2, y - sh / 2, sw, sh);
+    }
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    for (let k = 0; k < n; k++) {
+      const a = anchors[vis[k]];
+      g.drawImage(sprite, a.x - sw / 2, visY[k] - sh / 2, sw, sh);
     }
   }
 
@@ -312,9 +340,13 @@ export class Props {
     }
     releaseCanvas(this.ring);
     releaseCanvas(this.arch);
+    releaseCanvas(this.beamTodo);
+    releaseCanvas(this.beamDone);
     this.drones = null;
     this.ring = null;
     this.arch = null;
+    this.beamTodo = null;
+    this.beamDone = null;
   }
 
   destroy(): void {

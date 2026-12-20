@@ -48,6 +48,8 @@ export class Buildings {
   private spare: HTMLCanvasElement[] = [];
   private pixels = 0;
   private frame = 0;
+  /** Facades painted by the last draw() (other layers skip their prefetch then). */
+  paintedLast = 0;
   private theme: Theme | null = null;
   private glowRed: HTMLCanvasElement | null = null;
 
@@ -107,25 +109,27 @@ export class Buildings {
       g.drawImage(e.canvas, b.x, top, b.w, bottom - top);
     }
 
-    if (builds === 0) this.prefetch(v, need);
+    if (builds === 0) builds += this.prefetch(v, need);
+    this.paintedLast = builds;
     this.evict(quality === "high" ? BUDGET_HIGH : BUDGET_LOW);
     this.drawEdges(v, t, theme);
   }
 
-  /** Paint the next building just beyond the right edge of the view. */
-  private prefetch(v: View, need: number): void {
+  /** Paint the next building just beyond the right edge of the view; returns facades painted. */
+  private prefetch(v: View, need: number): number {
     const ids = this.ids;
     const ahead = v.x1 + (v.x1 - v.x0) * 0.9;
     for (let k = 0; k < ids.length; k++) {
       const b = this.solids[ids[k]];
       if (b.x + b.w < v.x1) continue;
-      if (b.x > ahead) return;
+      if (b.x > ahead) return 0;
       const e = this.cache.get(k);
       if (!e || scaleStale(e.scale, need, MIN_SCALE, MAX_SCALE)) {
         this.paint(k, need).used = this.frame;
-        return;
+        return 1;
       }
     }
+    return 0;
   }
 
   private drawEdges(v: View, t: number, theme: Theme): void {

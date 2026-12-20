@@ -1,12 +1,13 @@
 /**
  * Weather: screen-space rain/snow with depth-based parallax against camera
  * motion, and a drifting foreground fog band (the distant fog is baked into the
- * skyline tiles by Backdrop). Particles are transient (Math.random ok).
+ * skyline tiles by Backdrop, the full-screen fog veil is drawn by Post).
+ * Particles are transient (Math.random ok).
  */
 import { STREET_Y } from "@/game/constants";
 import type { Weather as WeatherKind } from "@/game/level";
 import type { Quality } from "../types";
-import { context2d, makeCanvas, releaseCanvas } from "./canvas";
+import { context2d, fadeCanvas, makeCanvas, releaseCanvas } from "./canvas";
 import { type Theme, mix, rgba } from "./theme";
 import type { View } from "./view";
 
@@ -92,14 +93,7 @@ export class Weather {
 
   /** Draw the near half (call after the playfield). */
   drawFront(v: View, t: number): void {
-    if (this.kind === "fog") {
-      this.drawFogBand(v, t);
-      const g = this.ctx;
-      g.globalAlpha = 0.1;
-      g.fillStyle = this.fogTint;
-      g.fillRect(0, 0, v.cssW, v.cssH);
-      g.globalAlpha = 1;
-    }
+    if (this.kind === "fog") this.drawFogBand(v, t);
     this.drawParticles(false, t);
   }
 
@@ -188,13 +182,11 @@ export class Weather {
     if (off > 0) off -= step;
     const W = Math.round(v.cssW * dpr);
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalAlpha = this.quality === "high" ? 0.34 : 0.24;
     for (let x = Math.round(off * dpr); x < W; x += tw) g.drawImage(band, x, top);
-    g.globalAlpha = 1;
     v.screen(g);
   }
 
-  /** Two staggered rows of soft elliptical banks, one screen (+15%) wide, tiling horizontally. */
+  /** Two staggered rows of soft elliptical banks, one screen (+15%) wide, tiling horizontally; opacity baked in. */
   private paintBand(v: View): void {
     const dpr = v.dpr;
     const bh = Math.max(140, 520 * v.zoom);
@@ -219,6 +211,7 @@ export class Weather {
     bank(w / 2, rowH / 2);
     bank(0, rowH * 0.95);
     bank(w, rowH * 0.95);
+    fadeCanvas(g, this.quality === "high" ? 0.34 : 0.24);
     this.band = c;
     this.bandZoom = v.zoom;
     this.bandDpr = dpr;

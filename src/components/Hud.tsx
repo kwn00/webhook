@@ -54,7 +54,8 @@ export function Hud({ gameRef, level, archive, onPause, onRestart, onRespawn }: 
 
     const dots = new Map<string, HTMLElement>();
     const seen = new Set<string>();
-    const last = { time: "", speed: -1, falls: -1, cp: -2, phase: "", pct: -1, deltaAt: -1, deltaOpacity: -1 };
+    const last = { time: "", speed: -1, falls: -1, cp: -2, phase: "", pct: -1, p: "", deltaAt: -1, deltaOpacity: -1 };
+    const dotLeft = new Map<string, string>();
     let raf = 0;
 
     const frame = () => {
@@ -105,7 +106,12 @@ export function Hud({ gameRef, level, archive, onPause, onRestart, onRespawn }: 
         last.deltaOpacity = opacity;
       }
 
-      progress.style.setProperty("--p", h.progress.toFixed(4));
+      // Style writes invalidate layout/paint: only touch the DOM when the value visibly changes.
+      const p = h.progress.toFixed(3);
+      if (p !== last.p) {
+        progress.style.setProperty("--p", p);
+        last.p = p;
+      }
       const pct = Math.round(h.progress * 100);
       if (pct !== last.pct) {
         progress.setAttribute("aria-valuenow", String(pct));
@@ -124,12 +130,17 @@ export function Hud({ gameRef, level, archive, onPause, onRestart, onRespawn }: 
           ghostLayer.appendChild(dot);
           dots.set(g.id, dot);
         }
-        dot.style.left = `${(g.progress * 100).toFixed(2)}%`;
+        const left = `${(g.progress * 100).toFixed(1)}%`;
+        if (dotLeft.get(g.id) !== left) {
+          dot.style.left = left;
+          dotLeft.set(g.id, left);
+        }
       }
       for (const [id, dot] of dots) {
         if (!seen.has(id)) {
           dot.remove();
           dots.delete(id);
+          dotLeft.delete(id);
         }
       }
     };

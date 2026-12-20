@@ -1,17 +1,22 @@
 /**
  * Floating hookable structures: billboards, signs, monorail bridges, crane
  * jibs. Their undersides are the main hook surfaces, so they are always the
- * brightest edge of the shape.
+ * brightest edge of the shape. Vertical gradients (bridge bodies, light cones)
+ * are pre-rendered 1px strips stretched with drawImage (see canvas.ts).
  */
 import type { Level, Solid } from "@/game/level";
 import type { Quality } from "../types";
-import { context2d, makeCanvas, quantizeScale, releaseCanvas, scaleStale } from "./canvas";
+import { context2d, makeCanvas, quantizeScale, releaseCanvas, scaleStale, vstrip } from "./canvas";
 import { BILLBOARD_WORDS, SIGN_WORDS, font } from "./text";
 import { type Theme, mix, rgba } from "./theme";
 import type { View } from "./view";
 
 const PANEL_MIN_SCALE = 0.35;
 const PANEL_MAX_SCALE = 2;
+/** Light cone below a billboard ('high'). */
+const CONE_H = 240;
+const CONE_SPREAD = 50;
+const CONE_INSET = 6;
 const CRANE_LIGHT = "#ff2d4a";
 
 /** Animated content modes of a panel. */
@@ -34,7 +39,8 @@ interface Panel {
   speed: number;
   phase: number;
   word: string;
-  cone: CanvasGradient | null;
+  /** Light cone strip (shared per color). */
+  cone: HTMLCanvasElement;
 }
 
 interface Crane {
@@ -49,7 +55,11 @@ export class Structures {
   private solids: Solid[] = [];
   private panels: Panel[] = [];
   private bridges: number[] = [];
-  private bridgeGrads: CanvasGradient[] = [];
+  /** Bridge body gradient (top -> bottom), shared by all bridges. */
+  private bridgeStrip: HTMLCanvasElement | null = null;
+  private coneStrips: HTMLCanvasElement[] = [];
+  /** A panel sprite was painted this frame. */
+  private painted = false;
   private cranes: Crane[] = [];
   private theme: Theme | null = null;
   private glowHook: HTMLCanvasElement | null = null;
@@ -64,20 +74,27 @@ export class Structures {
     this.glowRed = glowRed;
     this.solids = level.solids;
     this.bridges = [];
-    this.bridgeGrads = [];
     this.cranes = [];
     const colors = [theme.secondary, theme.primary, theme.accent];
-    const g = this.ctx;
+    this.coneStrips = colors.map((c) =>
+      vstrip(64, [
+        [0, rgba(c, 0.16)],
+        [1, rgba(c, 0)],
+      ]),
+    );
+    this.bridgeStrip = vstrip(64, [
+      [0, theme.metal],
+      [0.3, mix(theme.metal, theme.metalDark, 0.55)],
+      [1, theme.metalDark],
+    ]);
     level.solids.forEach((s, i) => {
       if (s.kind === "billboard" || s.kind === "sign") {
         const sign = s.kind === "sign";
         const pad = sign ? 5 : 7;
         const mode = sign ? (s.style & 1 ? MODE_BLINK : MODE_PULSE) : s.style % 4;
         const words = sign ? SIGN_WORDS : BILLBOARD_WORDS;
-        const color = colors[(s.style >> 2) % 3];
-        const cone = g.createLinearGradient(0, s.y + s.h, 0, s.y + s.h + 240);
-        cone.addColorStop(0, rgba(color, 0.16));
-        cone.addColorStop(1, rgba(color, 0));
+        const ci = (s.style >> 2) % 3;
+        const color = colors[ci];
         this.panels.push({
           index: i,
           mode,
@@ -91,15 +108,10 @@ export class Structures {
           speed: 40 + (s.style % 5) * 12,
           phase: (s.style % 97) * 0.13,
           word: words[(s.style >> 4) % words.length],
-          cone,
+          cone: this.coneStrips[ci],
         });
       } else if (s.kind === "bridge") {
         this.bridges.push(i);
-        const grad = g.createLinearGradient(0, s.y, 0, s.y + s.h);
-        grad.addColorStop(0, theme.metal);
-        grad.addColorStop(0.3, mix(theme.metal, theme.metalDark, 0.55));
-        grad.addColorStop(1, theme.metalDark);
-        this.bridgeGrads.push(grad);
       } else if (s.kind === "crane") {
         let mastX = NaN;
         let mastTop = 0;
@@ -168,20 +180,42 @@ export class Structures {
     g.globalAlpha = 1;
   }
 
-  draw(v: View, t: number, quality: Quality): void {
+  /** `prefetch`: may paint one off-screen panel sprite ahead of time this frame. */
+  draw(v: View, t: number, quality: Quality, prefetch: boolean): void {
     const theme = this.theme;
     if (!theme) return;
     for (let i = 0; i < this.bridges.length; i++) {
       const s = this.solids[this.bridges[i]];
-      if (v.overlaps(s.x, s.y, s.w, s.h, 40)) this.drawBridge(v, s, this.bridgeGrads[i], t, theme);
+      if (v.overlaps(s.x, s.y, s.w, s.h, 40)) this.drawBridge(v, s, t, theme);
     }
     for (const c of this.cranes) {
       const s = this.solids[c.index];
       if (v.overlaps(s.x, s.y, s.w, s.h, 40)) this.drawCrane(v, s, t, theme);
     }
+    this.painted = false;
     for (const p of this.panels) {
       const s = this.solids[p.index];
-      if (v.overlaps(s.x, s.y, s.w, s.h + (quality === "high" ? 240 : 0), 30)) this.drawPanel(v, s, p, t, quality, theme);
+      if (v.overlaps(s.x - CONE_SPREAD, s.y, s.w + CONE_SPREAD * 2, s.h + (quality === "high" ? CONE_H : 0), 30)) this.drawPanel(v, s, p, t, quality, theme);
+    }
+    if (prefetch && !this.painted) this.prefetch(v);
+  }
+
+  /**
+   * Paint the sprite of the next panel about to scroll into view (at most one
+   * per frame, and only on frames that painted nothing else), so a panel rarely
+   * paints (text with shadow blur: several ms on slow phones) on the frame it appears.
+   */
+  private prefetch(v: View): void {
+    const need = v.density;
+    const ahead = v.x1 + (v.x1 - v.x0) * 0.9;
+    const vh = v.y1 - v.y0;
+    for (const p of this.panels) {
+      const s = this.solids[p.index];
+      if (s.x + s.w < v.x0 || s.x > ahead || s.y > v.y1 + vh || s.y + s.h < v.y0 - vh) continue;
+      if (!p.sprite || scaleStale(p.scale, need, PANEL_MIN_SCALE, PANEL_MAX_SCALE)) {
+        this.paintPanel(p, need);
+        return;
+      }
     }
   }
 
@@ -192,17 +226,20 @@ export class Structures {
     const sprite = p.sprite as HTMLCanvasElement;
     const sign = s.kind === "sign";
 
-    if (quality === "high" && p.cone) {
-      g.globalCompositeOperation = "lighter";
-      g.fillStyle = p.cone;
+    if (quality === "high") {
+      // Faint light spilling below the panel: the gradient strip clipped to a trapezoid
+      // (alpha-blended: at <= 0.16 over the dark city it reads the same as additive).
+      const y = s.y + s.h;
+      g.save();
       g.beginPath();
-      g.moveTo(s.x + 6, s.y + s.h);
-      g.lineTo(s.x + s.w - 6, s.y + s.h);
-      g.lineTo(s.x + s.w + 50, s.y + s.h + 240);
-      g.lineTo(s.x - 50, s.y + s.h + 240);
+      g.moveTo(s.x + CONE_INSET, y);
+      g.lineTo(s.x + s.w - CONE_INSET, y);
+      g.lineTo(s.x + s.w + CONE_SPREAD, y + CONE_H);
+      g.lineTo(s.x - CONE_SPREAD, y + CONE_H);
       g.closePath();
-      g.fill();
-      g.globalCompositeOperation = "source-over";
+      g.clip();
+      g.drawImage(p.cone, s.x - CONE_SPREAD, y, s.w + CONE_SPREAD * 2, CONE_H);
+      g.restore();
     }
 
     // Panel body + animated content.
@@ -270,10 +307,15 @@ export class Structures {
     g.globalAlpha = 1;
   }
 
-  private drawBridge(v: View, s: Solid, grad: CanvasGradient, t: number, th: Theme): void {
+  private drawBridge(v: View, s: Solid, t: number, th: Theme): void {
     const g = this.ctx;
-    g.fillStyle = grad;
-    g.fillRect(s.x, s.y, s.w, s.h);
+    const strip = this.bridgeStrip;
+    if (strip) {
+      // Only the visible stretch: the strip is uniform along x.
+      const a = Math.max(s.x, v.x0 - 10);
+      const b = Math.min(s.x + s.w, v.x1 + 10);
+      if (b > a) g.drawImage(strip, a, s.y, b - a, s.h);
+    }
     // Rail on top + joints.
     g.fillStyle = th.metal;
     g.globalAlpha = 0.9;
@@ -363,11 +405,16 @@ export class Structures {
     paintPanelContent(g, p, s.style, theme, sc);
     p.sprite = c;
     p.scale = sc;
+    this.painted = true;
   }
 
   private destroyPanels(): void {
     for (const p of this.panels) releaseCanvas(p.sprite);
     this.panels = [];
+    for (const c of this.coneStrips) releaseCanvas(c);
+    this.coneStrips = [];
+    releaseCanvas(this.bridgeStrip);
+    this.bridgeStrip = null;
   }
 
   destroy(): void {

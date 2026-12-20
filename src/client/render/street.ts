@@ -2,14 +2,25 @@
  * The street: rising haze, the red danger line at STREET_Y and the dark
  * below-street canyon with a perspective laser grid and traffic light trails.
  * Falling below the line kills, so it is the most saturated red on screen.
+ *
+ * Haze, canyon and the pulsing red glow are one 1px-wide vertical strip
+ * (repainted when the pulse moves a step) stretched across the view: a single
+ * cheap blit instead of three full-width gradient fills (see canvas.ts).
  */
 import { STREET_Y } from "@/game/constants";
 import type { Quality } from "../types";
+import { context2d, makeCanvas, releaseCanvas } from "./canvas";
 import { type Theme, mix, rgba } from "./theme";
 import type { View } from "./view";
 
 const HAZE_H = 460;
 const ABYSS_H = 420;
+/** The strip spans the haze and the canyon. */
+const STRIP_TOP = STREET_Y - HAZE_H;
+const STRIP_H = HAZE_H + ABYSS_H;
+const STRIP_ROWS = 512;
+/** The glow pulse (0.82 +- 0.18) is quantized to this many steps. */
+const PULSE_STEPS = 16;
 const GRID_STEP = 140;
 const HEADLIGHT = "#fff1c4";
 const TAILLIGHT = "#ff3355";
@@ -37,11 +48,16 @@ export class Street {
   private glow: CanvasGradient | null = null;
   /** Solid fill below the abyss gradient. */
   private deep = "#000000";
+  /** Haze + canyon + glow column (world y STRIP_TOP .. STRIP_TOP + STRIP_H). */
+  private strip: HTMLCanvasElement | null = null;
+  private stripStep = -1;
 
   constructor(private readonly ctx: CanvasRenderingContext2D) {}
 
   setLevel(theme: Theme): void {
     this.theme = theme;
+    this.stripStep = -1;
+    if (!this.strip) this.strip = makeCanvas(1, STRIP_ROWS);
     const g = this.ctx;
     const haze = g.createLinearGradient(0, STREET_Y - HAZE_H, 0, STREET_Y);
     haze.addColorStop(0, rgba(theme.haze, 0));
@@ -64,31 +80,46 @@ export class Street {
     this.glow = glow;
   }
 
+  /** Haze, canyon and the glow at pulse step `step` into the strip. */
+  private paintStrip(step: number): void {
+    const c = this.strip;
+    if (!c || !this.haze || !this.abyss || !this.glow) return;
+    const g = context2d(c);
+    const k = STRIP_ROWS / STRIP_H;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, 1, STRIP_ROWS);
+    // World y from here on (the gradients are in world coordinates).
+    g.setTransform(1, 0, 0, k, 0, -STRIP_TOP * k);
+    g.fillStyle = this.haze;
+    g.fillRect(0, STREET_Y - HAZE_H, 1, HAZE_H);
+    g.fillStyle = this.abyss;
+    g.fillRect(0, STREET_Y, 1, ABYSS_H);
+    g.globalAlpha = 0.82 + 0.18 * ((2 * step) / PULSE_STEPS - 1);
+    g.fillStyle = this.glow;
+    g.fillRect(0, STREET_Y - 90, 1, 290);
+    g.globalAlpha = 1;
+    this.stripStep = step;
+  }
+
   draw(v: View, t: number, quality: Quality): void {
     const th = this.theme;
-    if (!th || !this.haze || !this.abyss || !this.glow) return;
+    if (!th || !this.strip) return;
     if (v.y1 < STREET_Y - HAZE_H) return;
     const g = this.ctx;
     const x0 = v.x0 - 10;
     const w = v.x1 - v.x0 + 20;
 
-    g.fillStyle = this.haze;
-    g.fillRect(x0, STREET_Y - HAZE_H, w, HAZE_H);
-    if (v.y1 > STREET_Y) {
-      g.fillStyle = this.abyss;
-      g.fillRect(x0, STREET_Y, w, ABYSS_H);
-      if (v.y1 > STREET_Y + ABYSS_H) {
-        g.fillStyle = this.deep;
-        g.fillRect(x0, STREET_Y + ABYSS_H - 1, w, v.y1 - STREET_Y - ABYSS_H + 2);
-      }
+    const wave = Math.sin(t * 3.4);
+    const pulse = 0.82 + 0.18 * wave;
+    const step = Math.round(((wave + 1) / 2) * PULSE_STEPS);
+    if (step !== this.stripStep) this.paintStrip(step);
+    g.drawImage(this.strip, x0, STRIP_TOP, w, STRIP_H);
+    if (v.y1 > STREET_Y + ABYSS_H) {
+      g.fillStyle = this.deep;
+      g.fillRect(x0, STREET_Y + ABYSS_H - 1, w, v.y1 - STREET_Y - ABYSS_H + 2);
     }
 
-    const pulse = 0.82 + 0.18 * Math.sin(t * 3.4);
     g.globalCompositeOperation = "lighter";
-    g.globalAlpha = pulse;
-    g.fillStyle = this.glow;
-    g.fillRect(x0, STREET_Y - 90, w, 290);
-
     if (v.y1 > STREET_Y) {
       this.drawGrid(v, quality, th);
       this.drawTraffic(v, t, quality);
@@ -198,5 +229,11 @@ export class Street {
     }
     g.lineCap = "butt";
     g.globalAlpha = 1;
+  }
+
+  destroy(): void {
+    releaseCanvas(this.strip);
+    this.strip = null;
+    this.stripStep = -1;
   }
 }

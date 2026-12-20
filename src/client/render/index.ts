@@ -8,7 +8,11 @@
  *   r.destroy();
  *
  * The renderer owns the canvas backing store size (set in `resize`). The
- * device pixel ratio is capped (2 on 'high', 1.5 on 'low') to bound fill rate.
+ * device pixel ratio is capped (2 on 'high', 1.5 on 'low') and the backing
+ * store to MAX_PIXELS, bounding fill rate and canvas memory on large HiDPI
+ * screens (iOS Safari also caps total canvas memory). `setResolutionScale`
+ * lowers the resolution further at runtime (dynamic resolution) without
+ * touching quality.
  */
 import type { Level } from "@/game/level";
 import type { FxEvent, Quality, RenderFrame } from "../types";
@@ -27,6 +31,10 @@ import { Weather } from "./weather";
 
 const MAX_DPR_HIGH = 2;
 const MAX_DPR_LOW = 1.5;
+/** Backing store pixel budget (2560 x 1440): e.g. 1920x1080 CSS px render at DPR 1.33. */
+const MAX_PIXELS = 2560 * 1440;
+/** Lowest render scale `setResolutionScale` accepts. */
+const MIN_RESOLUTION_SCALE = 0.5;
 const AVIATION_RED = "#ff2d4a";
 
 interface Glows {
@@ -48,6 +56,7 @@ export class Renderer {
   private cssW = 1;
   private cssH = 1;
   private dpr = 1;
+  private resScale = 1;
   /** Backing store + CSS size last applied (ResizeObserver repeats sizes; rebuilding screen assets is not free). */
   private appliedW = 0;
   private appliedH = 0;
@@ -104,7 +113,7 @@ export class Renderer {
     this.props.setLevel(level, theme, glows);
     this.actors.setLevel(theme, glows.primary);
     this.weather.setLevel(level.weather, theme);
-    this.post.setLevel(theme);
+    this.post.setLevel(theme, level.weather);
     this.particles.clear();
   }
 
@@ -124,8 +133,33 @@ export class Renderer {
     this.applySize();
   }
 
+  /**
+   * Render at `scale` (MIN_RESOLUTION_SCALE..1) of the resolution `resize`
+   * asked for; the browser stretches the canvas to its CSS size. Meant for a
+   * frame-time governor: fill cost drops with the square of the scale. Changing
+   * it re-creates the screen-sized buffers, so step it rarely (seconds apart).
+   */
+  setResolutionScale(scale: number): void {
+    const s = Number.isFinite(scale) ? Math.max(MIN_RESOLUTION_SCALE, Math.min(1, scale)) : 1;
+    if (s === this.resScale) return;
+    this.resScale = s;
+    this.applySize();
+  }
+
+  get resolutionScale(): number {
+    return this.resScale;
+  }
+
+  /** Canvas backing store size in device px (after DPR caps, pixel budget and resolution scale). */
+  get pixelSize(): { width: number; height: number } {
+    return { width: this.canvas.width, height: this.canvas.height };
+  }
+
   private applySize(): void {
-    const d = Math.min(this.dpr, this.quality === "high" ? MAX_DPR_HIGH : MAX_DPR_LOW);
+    let d = Math.min(this.dpr, this.quality === "high" ? MAX_DPR_HIGH : MAX_DPR_LOW);
+    const area = this.cssW * this.cssH;
+    if (area * d * d > MAX_PIXELS) d = Math.sqrt(MAX_PIXELS / area);
+    d *= this.resScale;
     const w = Math.max(1, Math.round(this.cssW * d));
     const h = Math.max(1, Math.round(this.cssH * d));
     if (this.canvas.width !== w) this.canvas.width = w;
@@ -193,7 +227,7 @@ export class Renderer {
     this.props.drawBack(v, frame);
     this.buildings.draw(v, t, q);
     this.street.draw(v, t, q);
-    this.structures.draw(v, t, q);
+    this.structures.draw(v, t, q, this.buildings.paintedLast === 0);
     this.props.draw(v, frame);
     this.actors.draw(v, frame, q);
     this.particles.update(dt);
@@ -210,6 +244,7 @@ export class Renderer {
     this.backdrop.destroy();
     this.buildings.destroy();
     this.structures.destroy();
+    this.street.destroy();
     this.props.destroy();
     this.weather.destroy();
     this.post.destroy();
