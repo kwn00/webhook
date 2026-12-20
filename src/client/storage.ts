@@ -85,17 +85,10 @@ function guessLang(): Settings["lang"] {
   return langs.some((l) => l?.toLowerCase().startsWith("ko")) ? "ko" : "en";
 }
 
-function isTouchDevice(): boolean {
-  return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
-}
-
 export function loadSettings(): Settings {
   const raw = readJson(SETTINGS_KEY);
   const base: Settings = { ...DEFAULT_SETTINGS, lang: guessLang() };
-  if (!raw || typeof raw !== "object") {
-    if (isTouchDevice()) base.quality = "low";
-    return base;
-  }
+  if (!raw || typeof raw !== "object") return base;
   const r = raw as Partial<Record<keyof Settings, unknown>>;
   const num = (v: unknown, lo: number, hi: number, d: number) =>
     typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;

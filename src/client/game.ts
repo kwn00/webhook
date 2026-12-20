@@ -39,6 +39,9 @@ import type {
 
 const NO_GHOSTS: GhostView[] = [];
 
+/** Play time spent too slow at the lowest resolution before "high" gives way to "low". */
+const AUTO_LOW_AFTER_MS = 4000;
+
 /** Max simulation steps per animation frame (avoid spiral of death). */
 const MAX_STEPS_PER_FRAME = 30;
 
@@ -105,6 +108,13 @@ export class Game {
   private renderer!: GameRenderer;
   /** Lowers the render resolution when frames run slow (keeps the sim untouched). */
   private readonly governor = new ResolutionGovernor();
+  /**
+   * The device could not hold its frame rate on "high" even at the lowest resolution, so this
+   * session renders on "low" (the saved setting is untouched; choosing a quality again clears it).
+   */
+  private autoLow = false;
+  /** Milliseconds of play spent struggling at the lowest resolution on "high". */
+  private struggleMs = 0;
   private readonly rig = new CameraRig();
   private readonly input: InputManager;
   private readonly ro: ResizeObserver | null = null;
@@ -250,11 +260,12 @@ export class Game {
     const rendererChanged = settings.compatRenderer !== this.settings.compatRenderer;
     this.settings = settings;
     this.input.autoAimTouch = settings.autoAimTouch;
+    if (qualityChanged) this.autoLow = false;
     if (rendererChanged) {
       this.governor.reset(true);
       this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
     } else if (qualityChanged) {
-      this.renderer.setQuality(settings.quality);
+      this.renderer.setQuality(this.quality);
       this.governor.reset(true);
       this.renderer.setResolutionScale(this.governor.scale);
       this.resize();
@@ -291,6 +302,32 @@ export class Game {
     return this.renderer.kind;
   }
 
+  /** Quality in effect: the setting, unless this device proved too slow for "high". */
+  private get quality(): Settings["quality"] {
+    return this.autoLow ? "low" : this.settings.quality;
+  }
+
+  /**
+   * Dynamic resolution first; if the lowest resolution is still too slow on "high" for a few
+   * seconds of play, fall back to "low" for the rest of the session.
+   */
+  private govern(rawMs: number): void {
+    const measuring = this.phase === "running" && !this.paused && !document.hidden;
+    if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
+    if (!measuring || this.autoLow || this.settings.quality !== "high" || !this.governor.struggling) {
+      if (measuring) this.struggleMs = 0;
+      return;
+    }
+    this.struggleMs += Math.min(rawMs, 100);
+    if (this.struggleMs < AUTO_LOW_AFTER_MS) return;
+    this.autoLow = true;
+    this.struggleMs = 0;
+    this.renderer.setQuality("low");
+    this.governor.reset(true);
+    this.renderer.setResolutionScale(this.governor.scale);
+    this.resize();
+  }
+
   // ------------------------------------------------------------ internals
 
   /**
@@ -313,7 +350,7 @@ export class Game {
     }
     this.canvas = canvas;
     this.renderer = renderer;
-    renderer.setQuality(this.settings.quality);
+    renderer.setQuality(this.quality);
     renderer.setResolutionScale(this.governor.scale);
     if (this.level) renderer.setLevel(this.level);
     this.resize();
@@ -368,7 +405,8 @@ export class Game {
     const rect = this.host.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
-    const maxDpr = this.settings.quality === "low" ? 1 : 2;
+    // "low" renders the Canvas 2D fallback at 1x (CPU raster); WebGL keeps some sharpness.
+    const maxDpr = this.quality === "high" ? 2 : this.renderer.kind === "webgl" ? 1.5 : 1;
     const dpr = Math.min(maxDpr, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
     this.rig.resize(w, h);
     this.renderer.resize(w, h, dpr);
@@ -563,8 +601,7 @@ export class Game {
     const rawMs = now - this.lastFrame;
     const dt = Math.min(0.1, Math.max(0, rawMs / 1000));
     this.lastFrame = now;
-    const measuring = this.phase === "running" && !this.paused && !document.hidden;
-    if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
+    this.govern(rawMs);
     this.input.pollGamepad();
 
     const level = this.level;
