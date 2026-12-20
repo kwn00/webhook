@@ -3,8 +3,9 @@
  * so every client and the server validator build the exact same course.
  */
 import { BUILDING_BOTTOM, COURSE_LENGTH, PLAYER_RADIUS, STREET_Y } from "./constants";
-import { type Anchor, type Level, type Palette, type Ring, type Solid, type SolidKind, type Weather, indexLevel } from "./level";
+import { type Anchor, type Level, type Palette, type Ring, type Solid, type SolidKind, type Weather, indexLevel, lowerBoundX } from "./level";
 import { Rng, hashString } from "./rng";
+import { HOOK_SOLID, autoAimDirection, previewHook } from "./sim";
 
 export const PALETTES: Palette[] = [
   {
@@ -92,6 +93,8 @@ const NAME_B = [
 
 const ROOF_MIN = 780; // highest regular roof (smaller y = higher)
 const ROOF_MAX = 1250; // lowest regular roof
+/** The tutorial stretch (gentle rooftops, one clear drone per gap) runs from the start roof to here. */
+export const INTRO_END = 2000;
 
 interface Ctx {
   rng: Rng;
@@ -153,8 +156,9 @@ function patRooftops(ctx: Ctx, d: number): void {
     }
     addBuilding(ctx, bx, w, top);
     if (rng.chance(0.4)) {
+      // Up at drone height: a hook target, not an obstacle in the flight path over the roof.
       const sw = rng.range(110, 170);
-      addSolid(ctx, "sign", bx + rng.range(0.1, 0.5) * w, top - rng.range(250, 300), sw, rng.range(46, 64));
+      addSolid(ctx, "sign", bx + rng.range(0.1, 0.5) * w, top - rng.range(390, 440), sw, rng.range(46, 64));
     }
     ctx.x = bx + w;
     ctx.roof = top;
@@ -291,6 +295,24 @@ function patSpeedLane(ctx: Ctx, d: number): void {
   ctx.roof = top;
 }
 
+/**
+ * Tutorial stretch: low steps between roomy roofs with one clear drone over
+ * the middle of every short gap. No floating structures, towers or cranes.
+ */
+function patIntro(ctx: Ctx): void {
+  const { rng } = ctx;
+  while (ctx.x < INTRO_END) {
+    const gap = rng.range(150, 230);
+    const w = rng.range(280, 420);
+    const top = clamp(ctx.roof + rng.range(-50, 70), 940, 1080);
+    const base = Math.min(top, ctx.roof);
+    addAnchor(ctx, ctx.x + gap * 0.5 + rng.range(-20, 20), base - rng.range(330, 370));
+    addBuilding(ctx, ctx.x + gap, w, top);
+    ctx.x += gap + w;
+    ctx.roof = top;
+  }
+}
+
 type Pattern = (ctx: Ctx, d: number) => void;
 
 const PATTERNS: Pattern[] = [patRooftops, patDroneGap, patBillboardAlley, patTowerClimb, patMonorail, patCrane, patSpeedLane];
@@ -333,6 +355,79 @@ function pointBlocked(solids: Solid[], x: number, y: number, pad: number): Solid
   return null;
 }
 
+/** Drones keep at least this box distance from every solid. */
+const ANCHOR_CLEARANCE = 44;
+/** The swing zone under a drone: no floating structure may top out this close below it... */
+const CAGE_DEPTH = 260;
+/** ...within this horizontal half-width (you would land on it instead of swinging). */
+const CAGE_HALF = 130;
+/** Drones sit at least this far above a roof right under them (else the swing just scrapes the roof). */
+const LOW_ROOF = 240;
+/** Drones closer than this (on both axes) to an earlier one are dropped as duplicates. */
+const DUP_DIST = 80;
+/** Nudges tried, in order, when a drone spot is not clean. */
+const SPOT_NUDGES: [number, number][] = [
+  [0, 0],
+  [0, -60],
+  [0, -120],
+  [70, 0],
+  [-70, 0],
+  [70, -60],
+  [-70, -60],
+  [0, 60],
+  [140, -60],
+  [0, -180],
+];
+
+/** A clean drone spot: clear of solids, nothing caging its swing, not hugging a roof, above the street. */
+function anchorSpotOk(solids: Solid[], x: number, y: number): boolean {
+  if (y > STREET_Y - 320) return false;
+  for (const s of solids) {
+    if (Math.max(s.x - x, x - (s.x + s.w), s.y - y, y - (s.y + s.h)) < ANCHOR_CLEARANCE) return false;
+    if (s.y <= y || s.x >= x + CAGE_HALF || s.x + s.w <= x - CAGE_HALF) continue;
+    if (s.kind === "building" || s.kind === "tower") {
+      if (s.y < y + LOW_ROOF && s.x < x + 60 && s.x + s.w > x - 60) return false;
+    } else if (s.y < y + CAGE_DEPTH) return false;
+  }
+  return true;
+}
+
+/** Nearest clean spot to (x, y) among SPOT_NUDGES (rounded), or null. */
+function findSpot(solids: Solid[], x: number, y: number): Anchor | null {
+  for (const [ox, oy] of SPOT_NUDGES) {
+    const p = { x: r(x + ox), y: r(y + oy) };
+    if (anchorSpotOk(solids, p.x, p.y)) return p;
+  }
+  return null;
+}
+
+/** Is there already a drone within DUP_DIST (both axes) of (x, y)? `as` is sorted by x. */
+function nearAnchor(as: Anchor[], x: number, y: number): boolean {
+  for (let i = lowerBoundX(as, x - DUP_DIST + 1); i < as.length && as[i].x < x + DUP_DIST; i++) {
+    if (Math.abs(as[i].y - y) < DUP_DIST) return true;
+  }
+  return false;
+}
+
+/**
+ * Add a drone at the nearest clean spot (not above `minY`) that does not
+ * duplicate one, keeping `ctx.anchors` sorted by x. Returns it, or null.
+ */
+function placeAnchor(ctx: Ctx, x: number, y: number, minY = -Infinity): Anchor | null {
+  const p = findSpot(ctx.solids, x, y);
+  if (!p || p.y < minY || nearAnchor(ctx.anchors, p.x, p.y)) return null;
+  const as = ctx.anchors;
+  let i = lowerBoundX(as, p.x);
+  while (i < as.length && as[i].x === p.x && as[i].y < p.y) i++;
+  as.splice(i, 0, p);
+  return p;
+}
+
+function removeAnchor(ctx: Ctx, p: Anchor): void {
+  const i = ctx.anchors.indexOf(p);
+  if (i >= 0) ctx.anchors.splice(i, 1);
+}
+
 /** Highest roof (smallest y) of buildings overlapping [x0, x1]. */
 function roofNear(solids: Solid[], x0: number, x1: number): number {
   let best = Infinity;
@@ -342,6 +437,41 @@ function roofNear(solids: Solid[], x0: number, x1: number): number {
     if (s.y < best) best = s.y;
   }
   return isFinite(best) ? clamp(best, ROOF_MIN, ROOF_MAX) : 1000;
+}
+
+/** Drop floating structures that overlap an earlier one (looks broken, rare). */
+function overlapPass(ctx: Ctx): void {
+  const floating = (s: Solid) => s.kind !== "building" && s.kind !== "tower";
+  const kept: Solid[] = [];
+  const out: Solid[] = [];
+  for (const s of ctx.solids) {
+    if (!floating(s)) {
+      out.push(s);
+      continue;
+    }
+    const clash = kept.some(
+      (k) => s.x < k.x + k.w + 20 && s.x + s.w + 20 > k.x && s.y < k.y + k.h + 20 && s.y + s.h + 20 > k.y,
+    );
+    if (clash) continue;
+    kept.push(s);
+    out.push(s);
+  }
+  ctx.solids = out;
+}
+
+/**
+ * Move drones that sit inside or against geometry, cage a swing or hug a roof
+ * to the nearest clean spot (or drop them), drop near-duplicates, and sort.
+ */
+function anchorPass(ctx: Ctx): void {
+  const kept: Anchor[] = [];
+  for (const a of ctx.anchors) {
+    const p = findSpot(ctx.solids, a.x, a.y);
+    if (!p) continue;
+    if (kept.some((k) => Math.abs(k.x - p.x) < DUP_DIST && Math.abs(k.y - p.y) < DUP_DIST)) continue;
+    kept.push(p);
+  }
+  ctx.anchors = kept.sort((a, b) => a.x - b.x || a.y - b.y);
 }
 
 /** Make sure there is always something to hook ahead of the player. */
@@ -369,41 +499,8 @@ function coveragePass(ctx: Ctx, fromX: number, toX: number): void {
         }
       }
     }
-    if (!ok) {
-      let ax = x + rng.range(240, 320);
-      let ay = roof - rng.range(300, 400);
-      for (let tries = 0; tries < 6; tries++) {
-        const hit = pointBlocked(ctx.solids, ax, ay, 70);
-        if (!hit) break;
-        ay = hit.y - 150;
-        if (ay < roof - 650) {
-          ax += 120;
-          ay = roof - rng.range(300, 400);
-        }
-      }
-      addAnchor(ctx, ax, ay);
-    }
+    if (!ok) placeAnchor(ctx, x + rng.range(240, 320), roof - rng.range(300, 400));
   }
-}
-
-/** Drop floating structures that overlap an earlier one (looks broken, rare). */
-function overlapPass(ctx: Ctx): void {
-  const floating = (s: Solid) => s.kind !== "building" && s.kind !== "tower";
-  const kept: Solid[] = [];
-  const out: Solid[] = [];
-  for (const s of ctx.solids) {
-    if (!floating(s)) {
-      out.push(s);
-      continue;
-    }
-    const clash = kept.some(
-      (k) => s.x < k.x + k.w + 20 && s.x + s.w + 20 > k.x && s.y < k.y + k.h + 20 && s.y + s.h + 20 > k.y,
-    );
-    if (clash) continue;
-    kept.push(s);
-    out.push(s);
-  }
-  ctx.solids = out;
 }
 
 /** Tall buildings need a high anchor in front of them. */
@@ -420,19 +517,96 @@ function towerPass(ctx: Ctx): void {
         break;
       }
     }
-    if (!ok) addAnchor(ctx, s.x - 190, s.y - 190);
+    if (!ok) placeAnchor(ctx, s.x - 190, s.y - 190);
   }
 }
 
-/** Remove/relocate anything stuck inside geometry. */
-function cleanupPass(ctx: Ctx): void {
-  for (const a of ctx.anchors) {
-    for (let tries = 0; tries < 4; tries++) {
-      const hit = pointBlocked(ctx.solids, a.x, a.y, 40);
-      if (!hit) break;
-      a.y = r(hit.y - 130);
+/** Hang depths (below a drone / under a structure) checked by `chainPass`. */
+const CHAIN_HANG = [100, 200];
+/**
+ * Where `chainPass` tries a new drone, relative to the drone / structure
+ * underside it rescues. Level-or-lower first, so a rescue chain started high
+ * above the course steps back down to it instead of running on.
+ */
+const CHAIN_SPOTS: [number, number][] = [
+  [290, 60],
+  [290, 10],
+  [220, 30],
+  [360, 30],
+  [290, -60],
+];
+/** A rescue drone may end up (after nudges) at most this much higher than what it rescues. */
+const CHAIN_MAX_RISE = 80;
+/** Where `chainPass` tries a drone for a roof spot with nothing ahead (relative to the roof top). */
+const STAND_SPOTS: [number, number][] = [
+  [260, -340],
+  [200, -360],
+  [320, -320],
+  [260, -400],
+  [140, -330],
+];
+
+/**
+ * From a dead hang at (x, y), does auto-aim pick something ahead? Further
+ * along the same structure's underside counts (its far end is checked too).
+ */
+function leadsOn(level: Level, x: number, y: number): boolean {
+  const [ux, uy] = autoAimDirection(level, x, y);
+  const hit = previewHook(level, x, y, ux, uy);
+  return hit !== null && hit.x > x + (hit.kind === HOOK_SOLID ? 20 : 60);
+}
+
+/**
+ * One-button players must never be stranded. Standing still anywhere on a roof
+ * (a respawn spot is the last roof stood on, so a roof with nothing in reach
+ * would trap even manual aimers), and hanging dead under any drone or floating
+ * structure, auto-aim (the same code the sim runs) has to find a hook ahead.
+ * Where it cannot, add a drone ahead and check again.
+ */
+function chainPass(ctx: Ctx, level: Level, startX: number, finishX: number): void {
+  for (const s of ctx.solids) {
+    if (s.kind !== "building" && s.kind !== "tower") continue;
+    for (const fx of [30, s.w * 0.5, s.w - 30]) {
+      const x = r(s.x + fx);
+      const y = s.y - PLAYER_RADIUS;
+      if (x < startX || x >= finishX - 300 || pointBlocked(ctx.solids, x, y, PLAYER_RADIUS - 1)) continue;
+      if (leadsOn(level, x, y)) continue;
+      for (const [ox, oy] of STAND_SPOTS) {
+        const p = placeAnchor(ctx, x + ox, s.y + oy);
+        if (!p) continue;
+        if (leadsOn(level, x, y)) break;
+        removeAnchor(ctx, p);
+      }
     }
   }
+  const spots: { x: number; y: number }[] = [];
+  for (const s of ctx.solids) {
+    if (s.kind === "building" || s.kind === "tower") continue;
+    spots.push({ x: r(s.x + s.w * 0.5), y: s.y + s.h }, { x: s.x + s.w - 12, y: s.y + s.h });
+  }
+  const check = (hx: number, hy: number): void => {
+    for (const depth of CHAIN_HANG) {
+      const y = hy + depth;
+      if (pointBlocked(ctx.solids, hx, y, PLAYER_RADIUS + 2) || leadsOn(level, hx, y)) continue;
+      for (const [ox, oy] of CHAIN_SPOTS) {
+        const p = placeAnchor(ctx, hx + ox, hy + oy, hy - CHAIN_MAX_RISE);
+        if (!p) continue;
+        if (leadsOn(level, hx, y)) break;
+        removeAnchor(ctx, p);
+      }
+    }
+  };
+  for (const p of spots) if (p.x < finishX - 300) check(p.x, p.y);
+  // Drones added here are checked too (the list grows behind the cursor).
+  for (let i = 0; i < ctx.anchors.length; i++) {
+    const a = ctx.anchors[i];
+    if (a.x >= finishX - 300) break;
+    check(a.x, a.y);
+  }
+}
+
+/** Drop rings stuck inside geometry. */
+function cleanupPass(ctx: Ctx): void {
   ctx.rings = ctx.rings.filter((g) => !pointBlocked(ctx.solids, g.x, g.y, 40));
 }
 
@@ -460,8 +634,8 @@ export function generateLevel(day: string): Level {
   addBuilding(ctx, -700, 1100, startTop);
   ctx.x = 400;
   ctx.roof = startTop;
-  addAnchor(ctx, geo.range(470, 540), startTop - geo.range(340, 400));
   const start = { x: 160, y: startTop - PLAYER_RADIUS };
+  patIntro(ctx);
 
   const cpTargets = [COURSE_LENGTH * 0.25, COURSE_LENGTH * 0.5, COURSE_LENGTH * 0.75];
   const checkpoints = [];
@@ -497,12 +671,11 @@ export function generateLevel(day: string): Level {
   ctx.x = fx + 1400;
 
   overlapPass(ctx);
+  ctx.solids.sort((a, b) => a.x - b.x || a.y - b.y);
+  anchorPass(ctx);
   coveragePass(ctx, 300, finishX);
   towerPass(ctx);
   cleanupPass(ctx);
-
-  ctx.solids.sort((a, b) => a.x - b.x || a.y - b.y);
-  ctx.anchors.sort((a, b) => a.x - b.x || a.y - b.y);
   ctx.rings.sort((a, b) => a.x - b.x || a.y - b.y);
 
   const level: Level = {
@@ -522,6 +695,8 @@ export function generateLevel(day: string): Level {
     buckets: [],
   };
   indexLevel(level);
+  // Needs the finished, indexed course: it asks the real auto-aim.
+  chainPass(ctx, level, start.x, finishX);
   return level;
 }
 

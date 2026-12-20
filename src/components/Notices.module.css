@@ -48,11 +48,6 @@
   pointer-events: none;
 }
 
-/* While playing, sit below the HUD timer. */
-.stack[data-raised] {
-  top: calc(max(12px, var(--safe-t)) + 104px);
-}
-
 .notice {
   pointer-events: auto;
   display: flex;
@@ -101,9 +96,35 @@
   }
 }
 
+/*
+ * While a run is on screen, sit below the HUD's center column (Hud.module.css .center:
+ * checkpoint pips, timer, split delta and, in an archive run, the archive label) so a
+ * banner or toast never hides the split delta or the "not ranked" note.
+ */
+.stack[data-raised] {
+  top: calc(max(12px, var(--safe-t)) + 104px);
+}
+
+.stack[data-raised="archive"] {
+  top: calc(max(12px, var(--safe-t)) + 132px);
+}
+
 @media (max-height: 460px) {
   .stack[data-raised] {
     top: calc(max(8px, var(--safe-t)) + 70px);
+  }
+  .stack[data-raised="archive"] {
+    top: calc(max(8px, var(--safe-t)) + 100px);
+  }
+}
+
+/* Narrow screens: the HUD center column starts 52px lower, under the buttons. */
+@media (max-width: 560px) {
+  .stack[data-raised] {
+    top: calc(max(12px, var(--safe-t)) + 132px);
+  }
+  .stack[data-raised="archive"] {
+    top: calc(max(12px, var(--safe-t)) + 160px);
   }
 }
 

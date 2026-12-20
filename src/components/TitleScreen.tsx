@@ -148,7 +148,7 @@ function BestCard({ localBest, me }: TitleScreenProps) {
           <span className="spinner" />
         ) : me.data && rank !== null ? (
           t("title.rank", { rank, total: me.data.total })
-        ) : bestMs !== null ? (
+        ) : me.error && !me.data && bestMs !== null ? null : bestMs !== null ? (
           t("title.unranked")
         ) : (
           t("title.noBest")

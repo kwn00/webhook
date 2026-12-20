@@ -25,13 +25,57 @@ function readJson(key: string): unknown {
   }
 }
 
+/**
+ * Best-effort write. When the quota is exhausted, the oldest local bests (never `key` itself)
+ * are dropped one at a time until the value fits, so a new PB or a settings change is not lost
+ * to stale data.
+ */
 function writeJson(key: string, value: unknown): void {
   const s = store();
   if (!s) return;
+  let raw: string;
   try {
-    s.setItem(key, JSON.stringify(value));
+    raw = JSON.stringify(value);
   } catch {
-    // quota exceeded / private mode: persistence is best-effort
+    return;
+  }
+  for (;;) {
+    try {
+      s.setItem(key, raw);
+      return;
+    } catch (err) {
+      // Quota exceeded: make room if we can. Anything else (storage disabled...) is final.
+      if (!isQuotaError(err) || !dropOldestPb(s, key)) return;
+    }
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  if (!(err instanceof DOMException)) return false;
+  // Firefox historically used its own name; Safari private mode reports code 22 with quota 0.
+  return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22;
+}
+
+/** Local-best keys, oldest day first (YYYY-MM-DD sorts chronologically). */
+function pbKeys(s: Storage): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i);
+    if (k?.startsWith(PB_PREFIX)) keys.push(k);
+  }
+  return keys.sort();
+}
+
+/** Evict the oldest local best, but never `keep` or (when `keep` is a PB) a more recent day. */
+function dropOldestPb(s: Storage, keep: string): boolean {
+  try {
+    const keepIsPb = keep.startsWith(PB_PREFIX);
+    const victim = pbKeys(s).find((k) => k !== keep && (!keepIsPb || k < keep));
+    if (!victim) return false;
+    s.removeItem(victim);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -84,11 +128,12 @@ function isLocalBest(v: unknown): v is LocalBest {
   if (!v || typeof v !== "object") return false;
   const b = v as LocalBest;
   return (
-    typeof b.timeMs === "number" &&
+    Number.isSafeInteger(b.timeMs) &&
+    b.timeMs > 0 &&
     typeof b.inputs === "string" &&
     Array.isArray(b.splits) &&
-    b.splits.every((x) => typeof x === "number") &&
-    typeof b.version === "number"
+    b.splits.every((x) => Number.isSafeInteger(x) && x >= 0) &&
+    Number.isSafeInteger(b.version)
   );
 }
 
@@ -107,13 +152,8 @@ function prunePbs(): void {
   const s = store();
   if (!s) return;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < s.length; i++) {
-      const k = s.key(i);
-      if (k?.startsWith(PB_PREFIX)) keys.push(k);
-    }
+    const keys = pbKeys(s);
     if (keys.length <= PB_KEEP) return;
-    keys.sort(); // YYYY-MM-DD sorts chronologically
     for (const k of keys.slice(0, keys.length - PB_KEEP)) s.removeItem(k);
   } catch {
     // ignore

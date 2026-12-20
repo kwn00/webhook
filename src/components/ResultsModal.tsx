@@ -5,7 +5,7 @@ import type { FinishResult } from "@/client/types";
 import { SIM_VERSION } from "@/game/constants";
 import type { Level } from "@/game/level";
 import { formatDelta, formatTime } from "@/game/replay";
-import { errorKey, ticksToMs } from "./format";
+import { errorKey, isTransientError, ticksToMs } from "./format";
 import { HomeIcon, RestartIcon, ShareIcon, TrophyIcon } from "./icons";
 import { Modal } from "./Modal";
 import styles from "./ResultsModal.module.css";
@@ -18,9 +18,6 @@ export type SubmitState =
   | { kind: "archive" }
   | { kind: "closed" }
   | { kind: "needName" };
-
-/** Errors worth a retry button (transient). */
-const RETRYABLE = new Set(["network", "server", "rate_limited", "unknown"]);
 
 interface ResultsModalProps {
   result: FinishResult;
@@ -156,7 +153,7 @@ function SubmitStatus({ submit, onSetName, onRetrySubmit, onLoadNewCity }: Resul
       return (
         <div className={styles.status} role="alert" data-tone="error">
           <span>{t(errorKey(submit.code))}</span>
-          {RETRYABLE.has(submit.code) ? (
+          {isTransientError(submit.code) ? (
             <button type="button" className="btn btn-sm" onClick={onRetrySubmit}>
               {t("common.retry")}
             </button>

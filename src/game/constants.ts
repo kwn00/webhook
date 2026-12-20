@@ -8,7 +8,7 @@
  * otherwise stored ghosts stop replaying correctly.
  */
 
-export const SIM_VERSION = 1;
+export const SIM_VERSION = 2;
 
 /** Fixed simulation rate. */
 export const TICK_RATE = 120;

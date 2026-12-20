@@ -89,7 +89,7 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
           </span>
           <span className={`mono ${styles.dayDate}`}>
             {viewDay}
-            {board.data && ` · ${t("lb.players", { n: nf.format(board.data.total) })}`}
+            {board.data && ` · ${t(board.data.total === 1 ? "lb.players.one" : "lb.players", { n: nf.format(board.data.total) })}`}
           </span>
         </div>
         <button type="button" className="icon-btn" disabled={!canNext} onClick={() => setViewDay(addDays(viewDay, 1))} aria-label={t("lb.nextDay")}>
@@ -115,13 +115,13 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
                   {own && <span className={styles.you}>{t("lb.you")}</span>}
                 </span>
                 <span className={`mono ${styles.time}`}>{formatTime(e.timeMs)}</span>
-                <span className={styles.finishes}>{t("lb.finishes", { n: nf.format(e.finishes) })}</span>
+                <span className={styles.finishes}>{t(e.finishes === 1 ? "lb.finishes.one" : "lb.finishes", { n: nf.format(e.finishes) })}</span>
                 {toggleable ? (
                   <button
                     type="button"
                     className={styles.ghostBtn}
                     aria-pressed={ghostOn}
-                    aria-label={t(ghostOn ? "lb.ghostOn" : "lb.ghostOff", { name: e.name })}
+                    aria-label={t("lb.ghostOff", { name: e.name })}
                     title={t(ghostOn ? "lb.ghostOn" : "lb.ghostOff", { name: e.name })}
                     onClick={() => props.onToggleGhost(e)}
                   >

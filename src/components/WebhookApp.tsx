@@ -9,10 +9,11 @@ import { t as translate } from "@/client/i18n";
 import { getIdentity, type Identity, isValidName, setPlayerName } from "@/client/identity";
 import { getLocalBest, loadSettings, type LocalBest, saveLocalBest, saveSettings } from "@/client/storage";
 import type { FinishResult, Settings } from "@/client/types";
+import { SIM_VERSION } from "@/game/constants";
 import { dayNumber, isSubmittableDay, todayKey } from "@/game/day";
 import { getLevel } from "@/game/generator";
 import { formatTime } from "@/game/replay";
-import { errorKey } from "./format";
+import { errorKey, isTransientError } from "./format";
 import { HowToOverlay } from "./HowToOverlay";
 import { Hud } from "./Hud";
 import { LeaderboardOverlay } from "./LeaderboardOverlay";
@@ -43,6 +44,8 @@ const TOP_LIMIT = 10;
 const TOAST_MS = 3600;
 const MAX_TOASTS = 3;
 const ROLLOVER_CHECK_MS = 30_000;
+/** Attempts per local PB for the title-screen sync, per session. */
+const PB_SYNC_TRIES = 3;
 
 function isControl(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("button, a, input, select, textarea, [contenteditable]") !== null;
@@ -84,6 +87,10 @@ export function WebhookApp() {
   /** Run id whose results modal is on screen (async submissions toast otherwise). */
   const openRunRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
+  /** Run submissions in flight (the local-PB sync waits until they are answered). */
+  const inFlightRef = useRef(0);
+  /** Attempts so far, per local PB (`day:timeMs`), of the title screen sending it on its own. */
+  const pbSyncRef = useRef(new Map<string, number>());
 
   const overlay = overlays.length > 0 ? overlays[overlays.length - 1] : null;
   const keyContext = `${screen}:${overlay ?? ""}`;
@@ -178,7 +185,13 @@ export function WebhookApp() {
     localBest,
     pbName: t("ghost.pb"),
     picks,
-    onLoadError: () => ui.toast(t("err.ghost"), "error"),
+    onLoadError: (failed) => {
+      ui.toast(t("err.ghost"), "error");
+      // Un-pick rivals that could not be loaded so their toggle reads "off" (picking again retries).
+      // The leader stays picked: it is retried whenever the top list refreshes.
+      const gone = new Set(failed.filter((f) => f.kind === "rival").map((f) => f.playerId));
+      if (gone.size > 0) setRivals((rs) => (rs.some((r) => gone.has(r.playerId)) ? rs.filter((r) => !gone.has(r.playerId)) : rs));
+    },
   });
 
   useEffect(() => {
@@ -199,6 +212,13 @@ export function WebhookApp() {
     openRunRef.current = screen === "results" && outcome ? outcome.id : null;
   }, [screen, outcome]);
 
+  // Title cards (and an open leaderboard) refetch when the connection comes back.
+  useEffect(() => {
+    const onOnline = () => setRevision((r) => r + 1);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   useEffect(() => {
     const check = () => {
       const d = todayKey();
@@ -215,6 +235,48 @@ export function WebhookApp() {
     };
   }, [today]);
 
+  /**
+   * A local PB for today that the leaderboard does not have (its submission failed and the
+   * player moved on, or it was set before a nickname existed) is sent from the title screen
+   * as soon as the server's best for the player is known to be slower (a few tries per session).
+   */
+  const syncLocalPb = useEffectEvent(() => {
+    if (screen !== "title" || archive || day !== today || !isSubmittableDay(day)) return;
+    if (!localBest || localBest.version !== SIM_VERSION || !identity.name || !isValidName(identity.name)) return;
+    // Only a settled, current answer: while a refetch or a submission is pending the best may be stale.
+    if (!me.data || me.loading || me.error || inFlightRef.current > 0) return;
+    if (me.data.timeMs !== null && me.data.timeMs <= localBest.timeMs) return;
+    const key = `${day}:${localBest.timeMs}`;
+    const tries = pbSyncRef.current.get(key) ?? 0;
+    if (tries >= PB_SYNC_TRIES) return;
+    pbSyncRef.current.set(key, tries + 1);
+    inFlightRef.current++;
+    void submitRun({
+      day,
+      version: localBest.version,
+      playerId: identity.playerId,
+      token: identity.token,
+      name: identity.name,
+      inputs: localBest.inputs,
+      timeMs: localBest.timeMs,
+    })
+      .then((res) => {
+        // A transient failure may be retried when the title data next refreshes (e.g. back online).
+        if (!res.ok && isTransientError(res.error)) return;
+        pbSyncRef.current.set(key, PB_SYNC_TRIES);
+        if (!res.ok) return;
+        audioRef.current?.ui("submit");
+        ui.toast(t("results.rankedToast", { rank: res.rank, total: res.total }), "success");
+        setRevision((r) => r + 1);
+      })
+      .finally(() => {
+        inFlightRef.current--;
+      });
+  });
+  useEffect(() => {
+    syncLocalPb();
+  }, [screen, archive, day, today, localBest, identity, me.data, me.loading, me.error]);
+
   // ------------------------------------------------------------------ navigation
 
   function openOverlay(kind: OverlayKind) {
@@ -229,6 +291,7 @@ export function WebhookApp() {
 
   function enterPlay() {
     audioRef.current?.startMusic(level.seed);
+    openRunRef.current = null;
     blurActive();
     setOverlays([]);
     setScreen("playing");
@@ -261,12 +324,14 @@ export function WebhookApp() {
 
   function toTitle() {
     ui.click();
+    openRunRef.current = null;
     gameRef.current?.restart();
     setOverlays([]);
     setScreen("title");
   }
 
   function loadDay(d: string, isArchive: boolean) {
+    openRunRef.current = null;
     setDay(d);
     setArchive(isArchive);
     setLocalBest(getLocalBest(d));
@@ -352,12 +417,16 @@ export function WebhookApp() {
     setOutcome({ id, result, prevBest: localBest, submit });
     setScreen("results");
     setOverlays(submit.kind === "needName" ? ["nickname"] : []);
+    // Mark the results as on screen now, not after the commit: an instant failure (offline)
+    // must not also raise a toast for the error the modal already shows.
+    openRunRef.current = id;
     if (submit.kind === "pending") void sendRun(id, result, identity);
   }
 
   async function sendRun(id: number, result: FinishResult, who: Identity) {
     if (!who.name) return;
     setOutcome((o) => (o && o.id === id ? { ...o, submit: { kind: "pending" } } : o));
+    inFlightRef.current++;
     const res = await submitRun({
       day: result.day,
       version: result.version,
@@ -366,6 +435,8 @@ export function WebhookApp() {
       name: who.name,
       inputs: result.inputs,
       timeMs: result.timeMs,
+    }).finally(() => {
+      inFlightRef.current--;
     });
     let submit: SubmitState;
     if (res.ok) {
@@ -427,7 +498,7 @@ export function WebhookApp() {
       return;
     }
     if (picks.length >= settings.maxGhosts) {
-      ui.toast(t("lb.ghostLimit", { n: settings.maxGhosts }));
+      ui.toast(t(settings.maxGhosts === 1 ? "lb.ghostLimit.one" : "lb.ghostLimit", { n: settings.maxGhosts }));
       return;
     }
     if (isLeader) setLeaderOff(false);
@@ -454,6 +525,8 @@ export function WebhookApp() {
     "--haze": p.haze,
   } as CSSProperties;
   const inRun = screen === "playing" || screen === "paused";
+  /** A dialog is on screen (pause, results or an overlay). */
+  const modalOpen = overlay !== null || screen === "paused" || screen === "results";
 
   return (
     <UiContext value={ui}>
@@ -542,8 +615,9 @@ export function WebhookApp() {
           />
         )}
 
-        <NoticeStack raised={inRun} toasts={toasts}>
-          {rollover && !rollover.dismissed && (
+        <NoticeStack raised={inRun && (archive ? "archive" : "hud")} toasts={toasts}>
+          {/* Banners wait while a dialog is open: they sit above it and would cover its header and close button. */}
+          {!modalOpen && rollover && !rollover.dismissed && (
             <Notice
               action={{ label: t("banner.load"), onClick: loadToday }}
               dismissLabel={t("common.close")}
@@ -552,7 +626,7 @@ export function WebhookApp() {
               {t("banner.newCity", { n: dayNumber(rollover.day) })}
             </Notice>
           )}
-          {portrait && touch && !portraitDismissed && (
+          {!modalOpen && portrait && touch && !portraitDismissed && (
             <Notice dismissLabel={t("common.close")} onDismiss={() => setPortraitDismissed(true)}>
               {t("banner.portrait")}
             </Notice>

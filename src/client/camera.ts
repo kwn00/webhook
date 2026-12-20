@@ -10,8 +10,17 @@ export class CameraRig {
   private zoomTarget = 1;
 
   resize(cssW: number, cssH: number): void {
-    this.w = Math.max(1, cssW);
-    this.h = Math.max(1, cssH);
+    const before = this.baseZoom();
+    this.w = Math.max(1, isFinite(cssW) ? cssW : 1);
+    this.h = Math.max(1, isFinite(cssH) ? cssH : 1);
+    // Apply the new base zoom at once (keeping the current speed zoom-out), instead of easing
+    // in from the old size: rotating a phone or a canvas laid out after construction (0x0 at
+    // first) would otherwise start minutes-long zoom animations from a degenerate scale.
+    const k = this.baseZoom() / before;
+    if (isFinite(k) && k > 0) {
+      this.cam.zoom *= k;
+      this.zoomTarget *= k;
+    }
   }
 
   get width(): number {
@@ -57,6 +66,10 @@ export class CameraRig {
 
   /** Follow a target. `dt` in seconds. */
   follow(px: number, py: number, vx: number, vy: number, dt: number): void {
+    // Never let a bad sample poison the camera (NaN sticks forever through the smoothing).
+    if (!isFinite(px) || !isFinite(py)) return;
+    if (!isFinite(vx)) vx = 0;
+    if (!isFinite(vy)) vy = 0;
     const speed = Math.sqrt(vx * vx + vy * vy);
     const k = Math.min(1, speed / 2200);
     this.zoomTarget = this.baseZoom() * (1 - 0.16 * k);

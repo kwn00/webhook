@@ -36,6 +36,8 @@ export class InputManager {
   /** Which source currently holds the rope (release only from that source). */
   private active: string | null = null;
   private padPrev: boolean[] = [];
+  /** `Gamepad.index` of the pad `padPrev` belongs to (-1 = none). */
+  private padIndex = -1;
   private readonly ac = new AbortController();
 
   constructor(
@@ -44,8 +46,11 @@ export class InputManager {
   ) {
     const sig = { signal: this.ac.signal };
     canvas.addEventListener("pointerdown", this.onPointerDown, sig);
-    canvas.addEventListener("pointerup", this.onPointerUp, sig);
-    canvas.addEventListener("pointercancel", this.onPointerUp, sig);
+    // Releases are watched on the window, in the capture phase: a pointer whose capture failed
+    // or was lost can come up anywhere, and nothing on the page can stop it from reaching us.
+    window.addEventListener("pointerup", this.onPointerUp, { ...sig, capture: true });
+    window.addEventListener("pointercancel", this.onPointerUp, { ...sig, capture: true });
+    canvas.addEventListener("lostpointercapture", this.onPointerUp, sig);
     canvas.addEventListener("pointermove", this.onPointerMove, sig);
     canvas.addEventListener("pointerleave", () => this.h.hoverEnd(), sig);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
@@ -105,6 +110,8 @@ export class InputManager {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (e.pointerType !== "mouse") return;
+    // The button came up where we never saw it (alert, context menu, outside the window).
+    if (e.buttons === 0) this.end(`p${e.pointerId}`);
     this.lastDevice = "mouse";
     const p = this.local(e);
     this.h.hover(p.x, p.y);
@@ -119,7 +126,8 @@ export class InputManager {
     if (!this.enabled || this.isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (HOLD_KEYS.has(e.code)) {
       e.preventDefault();
-      if (e.repeat) return;
+      // Auto-repeat; some platforms drop the repeat flag, so also ignore a key that already holds.
+      if (e.repeat || this.active === `k${e.code}`) return;
       this.lastDevice = "keyboard";
       this.begin(`k${e.code}`, { kind: "auto" });
       return;
@@ -154,25 +162,36 @@ export class InputManager {
 
   /** Poll gamepads once per frame. */
   pollGamepad(): void {
-    if (typeof navigator === "undefined" || !navigator.getGamepads) return;
+    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return;
     let pad: Gamepad | null = null;
-    for (const p of navigator.getGamepads()) {
-      if (p && p.connected) {
-        pad = p;
-        break;
+    try {
+      for (const p of navigator.getGamepads()) {
+        if (p && p.connected) {
+          pad = p;
+          break;
+        }
       }
+    } catch {
+      // Blocked by permissions policy (e.g. an embedding iframe): no gamepad support.
+      pad = null;
     }
-    if (!pad) return;
-    const btn = (i: number) => !!pad!.buttons[i]?.pressed;
-    const now = [btn(0) || btn(7), btn(1), btn(3), btn(9)];
+    if (!pad || pad.index !== this.padIndex) {
+      // Disconnected (or another pad took over): a rope held by the pad must not stay stuck.
+      // A pad that appears starts from "all up" (browsers reveal a pad on its first press).
+      this.end("pad");
+      this.padIndex = pad ? pad.index : -1;
+      this.padPrev = [];
+      if (!pad) return;
+    }
+    const now = this.padButtons(pad);
     const was = this.padPrev;
     this.padPrev = now;
     if (!this.enabled) return;
     const edge = (i: number) => now[i] && !was[i];
     if (now.some((v, i) => v !== !!was[i])) this.lastDevice = "gamepad";
     if (edge(0)) {
-      const ax = pad.axes[2] ?? 0;
-      const ay = pad.axes[3] ?? 0;
+      const ax = Number.isFinite(pad.axes[2]) ? pad.axes[2] : 0;
+      const ay = Number.isFinite(pad.axes[3]) ? pad.axes[3] : 0;
       const mag = Math.sqrt(ax * ax + ay * ay);
       this.begin(
         "pad",
@@ -187,5 +206,11 @@ export class InputManager {
       this.h.restart();
     }
     if (edge(3)) this.h.pause();
+  }
+
+  /** [grapple (A / RT), respawn (B), restart (Y), pause (Start)] */
+  private padButtons(pad: Gamepad): boolean[] {
+    const btn = (i: number) => !!pad.buttons[i]?.pressed;
+    return [btn(0) || btn(7), btn(1), btn(3), btn(9)];
   }
 }

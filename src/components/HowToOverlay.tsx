@@ -133,7 +133,8 @@ const KEYS: { keys: KeyCap[]; label: MessageKey }[] = [
 ];
 
 export function HowToOverlay({ onClose }: { onClose(): void }) {
-  const { t } = useUi();
+  const { t, touch } = useUi();
+  const touchNote = <p className={styles.touch}>{t("howto.touch")}</p>;
   return (
     <Modal title={t("howto.title")} onClose={onClose} size="lg">
       <ul className={styles.tips}>
@@ -150,6 +151,8 @@ export function HowToOverlay({ onClose }: { onClose(): void }) {
         ))}
       </ul>
       <div className={styles.controls}>
+        {/* On touch screens the touch line comes first; the keys are for a paired keyboard. */}
+        {touch && touchNote}
         <h3>{t("howto.keys")}</h3>
         <dl className={styles.keys}>
           {KEYS.map((k) => (
@@ -168,7 +171,7 @@ export function HowToOverlay({ onClose }: { onClose(): void }) {
             </div>
           ))}
         </dl>
-        <p className={styles.touch}>{t("howto.touch")}</p>
+        {!touch && touchNote}
       </div>
     </Modal>
   );

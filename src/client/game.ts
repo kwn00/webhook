@@ -3,9 +3,9 @@
  * and hands render frames to the Renderer. The simulation itself lives in
  * src/game (deterministic, shared with the server validator).
  */
-import { AIM_CLAMP, DT, HOOK_RANGE, MAX_SPEED, SIM_VERSION, TICK_RATE } from "@/game/constants";
+import { AIM_CLAMP, DT, HOOK_RANGE, MAX_EVENTS, MAX_SPEED, SIM_VERSION, TICK_RATE } from "@/game/constants";
 import type { Level } from "@/game/level";
-import { decodeInputs, encodeInputs, simulateRun, type Trajectory } from "@/game/replay";
+import { InputFeeder, decodeInputs, encodeInputs } from "@/game/replay";
 import {
   type FxEvent,
   type InputEvent,
@@ -41,9 +41,52 @@ const NO_GHOSTS: GhostView[] = [];
 /** Max simulation steps per animation frame (avoid spiral of death). */
 const MAX_STEPS_PER_FRAME = 30;
 
+/** Floats per ghost tick: x, y, hookX, hookY (NaN when not hooked), fromX, fromY. */
+const GHOST_STRIDE = 6;
+
+interface GhostTrack {
+  /**
+   * Per tick k (the state after k steps): position, rope end, and the point the step into tick k
+   * started from (`prevX/prevY`: the previous position, or the respawn spot after a respawn).
+   * The player view interpolates from that same point, so a ghost is drawn exactly where a
+   * player with the same inputs is, respawns included (a respawn can be a short hop).
+   */
+  data: Float32Array;
+  /** Ticks to the finish. */
+  ticks: number;
+}
+
 interface LoadedGhost {
   spec: GhostSpec;
-  traj: Trajectory;
+  track: GhostTrack;
+}
+
+/** Replays a ghost's inputs (the loop of `simulateRun`). Null unless the run finishes. */
+function buildGhostTrack(level: Level, events: readonly InputEvent[]): GhostTrack | null {
+  const s = createSim(level, false);
+  const feeder = new InputFeeder(events);
+  let data = new Float32Array(GHOST_STRIDE * 4096);
+  const push = (): void => {
+    const i = s.tick * GHOST_STRIDE;
+    if (i + GHOST_STRIDE > data.length) {
+      const grown = new Float32Array(data.length * 2);
+      grown.set(data);
+      data = grown;
+    }
+    data[i] = s.x;
+    data[i + 1] = s.y;
+    data[i + 2] = s.hooked ? s.hookX : NaN;
+    data[i + 3] = s.hooked ? s.hookY : NaN;
+    data[i + 4] = s.prevX;
+    data[i + 5] = s.prevY;
+  };
+  push();
+  while (!s.finished && !s.timedOut) {
+    step(level, s, feeder.at(s.tick));
+    push();
+  }
+  if (!s.finished) return null;
+  return { data: data.slice(0, (s.tick + 1) * GHOST_STRIDE), ticks: s.tick };
 }
 
 interface PendingInput {
@@ -60,10 +103,14 @@ export class Game {
   private readonly rig = new CameraRig();
   private readonly input: InputManager;
   private readonly ro: ResizeObserver | null = null;
+  /** Fires when devicePixelRatio changes (window moved to another screen, browser zoom). */
+  private dprQuery: MediaQueryList | null = null;
 
   private sim: SimState | null = null;
   /** Cosmetic copy that keeps flying after the finish line (never recorded). */
   private coast: SimState | null = null;
+  /** `sim.tick` at the finish; the coast copy counts its own ticks from 0 after it. */
+  private finishTick = 0;
   private coastLevel: Level | null = null;
   private events: InputEvent[] = [];
   private pending: PendingInput[] = [];
@@ -121,7 +168,10 @@ export class Game {
     if (typeof ResizeObserver !== "undefined") {
       this.ro = new ResizeObserver(() => this.resize());
       this.ro.observe(canvas);
+    } else {
+      window.addEventListener("resize", this.onWindowResize);
     }
+    this.watchDpr();
     this.resize();
     document.addEventListener("visibilitychange", this.onVisibility);
     this.lastFrame = performance.now();
@@ -131,6 +181,7 @@ export class Game {
   // ------------------------------------------------------------ public API
 
   load(level: Level): void {
+    if (this.destroyed) return;
     this.level = level;
     this.coastLevel = { ...level, finishX: Infinity };
     this.renderer.setLevel(level);
@@ -138,24 +189,23 @@ export class Game {
     this.ghostViews = [];
     this.hud.ghosts = [];
     this.reset();
-    this.rig.snap(level.start.x, level.start.y);
   }
 
   setGhosts(specs: GhostSpec[]): void {
     const level = this.level;
-    if (!level) return;
+    if (!level || this.destroyed) return;
     const out: LoadedGhost[] = [];
     for (const spec of specs) {
       const reuse = this.ghosts.find((g) => g.spec.id === spec.id && g.spec.inputs === spec.inputs);
       if (reuse) {
-        out.push({ spec, traj: reuse.traj });
+        out.push({ spec, track: reuse.track });
         continue;
       }
       const events = decodeInputs(spec.inputs);
       if (!events) continue;
-      const { trajectory } = simulateRun(level, events, { trajectory: true });
-      if (!trajectory || !trajectory.finished) continue;
-      out.push({ spec, traj: trajectory });
+      const track = buildGhostTrack(level, events);
+      if (!track) continue;
+      out.push({ spec, track });
     }
     this.ghosts = out;
     this.ghostViews = out.map((g) => ({
@@ -185,8 +235,9 @@ export class Game {
     if (this.paused === paused) return;
     this.paused = paused;
     if (paused) this.input.cancelHold();
+    // Wall time spent paused never reaches the sim. The sub-tick accumulator is kept, so the
+    // interpolated player and the HUD timer freeze exactly where they were and resume from there.
     this.lastFrame = performance.now();
-    this.acc = 0;
   }
 
   setSettings(settings: Settings): void {
@@ -211,9 +262,13 @@ export class Game {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
-    this.ro?.disconnect();
+    if (this.ro) this.ro.disconnect();
+    else window.removeEventListener("resize", this.onWindowResize);
+    this.dprQuery?.removeEventListener("change", this.onDprChange);
+    this.dprQuery = null;
     this.input.destroy();
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.renderer.destroy();
@@ -223,6 +278,9 @@ export class Game {
 
   private reset(): void {
     const level = this.level!;
+    // Drop a held rope first: its release belongs to the attempt being thrown away and must
+    // not be queued into (and recorded as the first input of) the next one.
+    this.input.cancelHold();
     this.sim = createSim(level, true);
     this.coast = null;
     this.events = [];
@@ -233,7 +291,8 @@ export class Game {
     const pbOk = pb && pb.version === SIM_VERSION;
     this.pbSplits = pbOk ? pb.splits : null;
     this.pbTimeMs = pbOk ? pb.timeMs : null;
-    this.input.cancelHold();
+    // Restarts are instant: the player must be on screen (and mouse aim relative to it) at once.
+    this.rig.snap(level.start.x, level.start.y);
     this.setPhase("ready");
   }
 
@@ -254,6 +313,25 @@ export class Game {
     this.renderer.resize(w, h, dpr);
   }
 
+  private onWindowResize = (): void => this.resize();
+
+  /** Re-arm a one-shot media query that fires when devicePixelRatio changes. */
+  private watchDpr(): void {
+    this.dprQuery?.removeEventListener("change", this.onDprChange);
+    this.dprQuery = null;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    if (typeof mq?.addEventListener !== "function") return; // pre-2020 Safari: no DPR tracking
+    mq.addEventListener("change", this.onDprChange);
+    this.dprQuery = mq;
+  }
+
+  private onDprChange = (): void => {
+    if (this.destroyed) return;
+    this.watchDpr();
+    this.resize();
+  };
+
   private onVisibility = (): void => {
     if (document.hidden && this.phase === "running" && !this.paused) this.cb.onPauseRequest?.();
     this.lastFrame = performance.now();
@@ -265,6 +343,9 @@ export class Game {
 
   private queue(code: InputEvent["code"], dx = 0, dy = 0): void {
     if (!this.sim || this.phase !== "running") return;
+    // The validator rejects logs longer than MAX_EVENTS. Past that, inputs are ignored (neither
+    // applied nor recorded), so the live run always stays identical to its submittable replay.
+    if (this.events.length + this.pending.length >= MAX_EVENTS) return;
     this.pending.push({ code, dx, dy });
   }
 
@@ -291,7 +372,8 @@ export class Game {
     }
     dx = Math.max(-AIM_CLAMP, Math.min(AIM_CLAMP, dx));
     dy = Math.max(-AIM_CLAMP, Math.min(AIM_CLAMP, dy));
-    if (dx === 0 && dy === 0) {
+    // A non-finite offset would be recorded as "NaN" and make the whole run unsubmittable.
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
       this.queue(INPUT_PRESS_AUTO);
       return;
     }
@@ -316,7 +398,10 @@ export class Game {
     step(level, s, batch);
     this.drainFx(s);
     if (s.finished) this.finish();
-    else if (s.timedOut) this.restart();
+    else if (s.timedOut) {
+      this.restart();
+      this.cb.onTimeout?.();
+    }
   }
 
   private drainFx(s: SimState): void {
@@ -375,8 +460,11 @@ export class Game {
     const level = this.level!;
     const s = this.sim!;
     this.setPhase("finished");
+    this.finishTick = s.tick;
     this.coast = {
       ...s,
+      // Own tick budget, so the cosmetic coast does not hit the run time limit and freeze mid-air.
+      tick: 0,
       finished: false,
       hooked: false,
       held: false,
@@ -415,21 +503,23 @@ export class Game {
     this.input.pollGamepad();
 
     const level = this.level;
-    const s = this.sim;
-    if (!level || !s) return;
+    if (!level || !this.sim) return;
 
-    if (!this.paused) {
+    if (!this.paused && (this.phase === "running" || (this.phase === "finished" && this.coast))) {
+      this.acc += dt;
       if (this.phase === "running") {
-        this.acc += dt;
         let steps = 0;
         while (this.acc >= DT && steps < MAX_STEPS_PER_FRAME && this.phase === "running") {
-          this.tick();
+          // Consume before ticking: a timeout inside tick() resets the run (and acc to 0).
           this.acc -= DT;
+          this.tick();
           steps++;
         }
         if (steps === MAX_STEPS_PER_FRAME) this.acc = 0;
-      } else if (this.phase === "finished" && this.coast && this.coastLevel) {
-        this.acc += dt;
+      }
+      // Not `else`: when the finish happens above, the rest of this frame's time goes to the coast
+      // copy, so the player does not stall on the finish tick for a frame and then jump.
+      if (this.phase === "finished" && this.coast && this.coastLevel) {
         let steps = 0;
         while (this.acc >= DT && steps < MAX_STEPS_PER_FRAME) {
           step(this.coastLevel, this.coast, null);
@@ -441,8 +531,13 @@ export class Game {
       }
     }
 
-    const view = this.phase === "finished" && this.coast ? this.coast : s;
-    const alpha = this.phase === "ready" || this.paused ? 1 : Math.min(1, this.acc / DT);
+    // Read after stepping: a timeout inside tick() replaces the sim.
+    const s = this.sim;
+    const coasting = this.phase === "finished" && this.coast !== null;
+    const view = coasting ? this.coast! : s;
+    // Render interpolation between the last two ticks. Frozen states (ready, coast at its limit)
+    // show the latest tick; while paused acc is frozen, so the picture does not move.
+    const alpha = this.phase === "ready" || view.timedOut ? 1 : Math.min(1, this.acc / DT);
     const px = view.prevX + (view.x - view.prevX) * alpha;
     const py = view.prevY + (view.y - view.prevY) * alpha;
     const speed = Math.sqrt(view.vx * view.vx + view.vy * view.vy);
@@ -453,8 +548,10 @@ export class Game {
       this.rig.follow(px, py, view.vx, view.vy, dt);
     }
 
-    // Ghosts: trajectory index k = state after k steps.
-    const gt = this.phase === "ready" ? 0 : Math.max(0, s.tick - 1 + alpha);
+    // Ghosts: trajectory index k = state after k steps, the same instant the player is drawn at.
+    // After the finish the clock keeps running on the coast copy, so slower ghosts carry on.
+    const viewTick = coasting ? this.finishTick + view.tick : s.tick;
+    const gt = this.phase === "ready" ? 0 : Math.max(0, viewTick - 1 + alpha);
     for (let i = 0; i < this.ghosts.length; i++) this.updateGhost(i, gt, px);
 
     const player: PlayerView = {
@@ -493,17 +590,19 @@ export class Game {
   private updateGhost(i: number, t: number, playerX: number): void {
     const g = this.ghosts[i];
     const v = this.ghostViews[i];
-    const d = g.traj.data;
-    const last = g.traj.ticks;
+    const d = g.track.data;
+    const last = g.track.ticks;
+    // Same rule as the player view: during the step into tick t1 the ghost moves from where that
+    // step started (its previous position, or the respawn spot) to tick t1's position, and the
+    // rope is tick t1's. Past its finish it rests on the last tick.
     const t0 = Math.min(last, Math.floor(t));
     const t1 = Math.min(last, t0 + 1);
-    const f = t0 === t1 ? 0 : t - t0;
-    const a = t0 * 4;
-    const b = t1 * 4;
-    v.x = d[a] + (d[b] - d[a]) * f;
-    v.y = d[a + 1] + (d[b + 1] - d[a + 1]) * f;
-    v.hx = d[a + 2];
-    v.hy = d[a + 3];
+    const b = t1 * GHOST_STRIDE;
+    const f = t0 === t1 ? 1 : t - t0;
+    v.x = d[b + 4] + (d[b] - d[b + 4]) * f;
+    v.y = d[b + 5] + (d[b + 1] - d[b + 5]) * f;
+    v.hx = d[b + 2];
+    v.hy = d[b + 3];
     // Fade out after the ghost finished, and when overlapping the player.
     const done = t >= last ? Math.max(0, 1 - (t - last) / 90) : 1;
     const near = Math.min(1, Math.abs(v.x - playerX) / 60);
@@ -540,7 +639,9 @@ export class Game {
     const level = this.level!;
     const h = this.hud;
     h.phase = this.phase;
-    if (this.phase === "running") h.timeMs = ((s.tick + (this.paused ? 0 : alpha) - 1) * 1000) / TICK_RATE;
+    // Whole milliseconds (what the HUD shows): the finish time is rounded, so an unrounded running
+    // time could sit up to 1/3 ms above the finish time it then turns into, and tick backwards.
+    if (this.phase === "running") h.timeMs = Math.floor(((s.tick + alpha - 1) * 1000) / TICK_RATE);
     else if (this.phase === "finished") h.timeMs = s.finishMs;
     else h.timeMs = 0;
     if (h.timeMs < 0) h.timeMs = 0;

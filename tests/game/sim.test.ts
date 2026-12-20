@@ -258,7 +258,7 @@ describe("falls and respawns", () => {
     expect(s.grounded).toBe(true);
   });
 
-  it("standing on a roof at least 80 wide moves the respawn point there, keeping a runway", () => {
+  it("standing on a roof at least 80 wide moves the respawn point there, keeping a runway; floating tops never do", () => {
     const top = 900;
     const level = makeLevel({
       solids: [
@@ -282,7 +282,7 @@ describe("falls and respawns", () => {
     expect(landAt(1450)).toBe(1100 + 400 - 160); // wide roof: 160 units of runway
     expect(landAt(1105)).toBe(1100 + 30);
     expect(landAt(1740)).toBe(1100 + 30); // 79 wide: too narrow to respawn on
-    expect(landAt(2070)).toBe(2000 + 80 / 2);
+    expect(landAt(2070)).toBe(1100 + 30); // a sign is never a respawn spot
   });
 
   it("respawn returns to the last checkpoint once one has been passed", () => {

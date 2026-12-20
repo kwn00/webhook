@@ -123,6 +123,7 @@ export interface GhostSpec {
 /** Live HUD numbers (read every animation frame by the HUD component). */
 export interface HudSnapshot {
   phase: GamePhase;
+  /** Run time in whole ms; never decreases during a run and equals the finish time once finished. */
   timeMs: number;
   speed: number;
   /** 0..1 course progress of the player. */
@@ -160,6 +161,8 @@ export interface GameCallbacks {
   onCheckpoint?(index: number, splitMs: number, deltaMs: number | null): void;
   /** User pressed the pause key (Esc / P). */
   onPauseRequest?(): void;
+  /** The run hit the 3 minute limit; the game is already back in 'ready' on the start roof. */
+  onTimeout?(): void;
   /** Fired for every cosmetic sim event (audio hooks in here). */
   onFx?(ev: FxEvent): void;
 }

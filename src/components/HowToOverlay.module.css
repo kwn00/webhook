@@ -1,8 +1,14 @@
 .tips {
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  /* Two columns in the large modal: three left ~100px for the text next to each diagram. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 10px;
+}
+
+/* An odd last tip spans the row instead of leaving a hole. */
+.tip:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .tip {
@@ -155,4 +161,9 @@
   margin-top: 10px;
   font-size: 13px;
   color: var(--fg-dim);
+}
+
+.touch:first-child {
+  margin: 0 0 12px;
+  color: var(--fg);
 }

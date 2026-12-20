@@ -32,3 +32,10 @@ const KNOWN_ERRORS = new Set([
 export function errorKey(code: string): MessageKey {
   return KNOWN_ERRORS.has(code) ? (`err.${code}` as MessageKey) : "err.unknown";
 }
+
+/** Submit errors that may pass on a later attempt (worth a retry). */
+const TRANSIENT_ERRORS = new Set(["network", "server", "rate_limited", "unknown"]);
+
+export function isTransientError(code: string): boolean {
+  return TRANSIENT_ERRORS.has(code);
+}

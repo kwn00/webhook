@@ -15,8 +15,11 @@ interface NoticeStackProps {
   /** Banners (rollover, orientation hint) above the toasts. */
   children: ReactNode;
   toasts: ToastItem[];
-  /** Sit below the HUD timer while a run is on screen. */
-  raised: boolean;
+  /**
+   * Sit below the HUD's center column while a run is on screen; "archive" also clears
+   * the archive label the HUD shows under the timer.
+   */
+  raised: false | "hud" | "archive";
 }
 
 /** Top-center column for non-blocking banners and transient toasts. */

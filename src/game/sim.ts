@@ -285,6 +285,14 @@ export function raycast(level: Level, px: number, py: number, ux: number, uy: nu
 }
 
 // --------------------------------------------------------------- auto aim
+//
+// One-button players (touch auto-aim, Space/J, gamepad) depend entirely on this
+// choice, so it must never pick a hook that cannot help: one behind or below the
+// player, a point-blank drone (the rope just whirls you around it), a deep
+// building wall, a drone straight overhead (no swing at all), or a hook whose
+// swing slams into a wall or dips into the street. Every candidate is judged by
+// where a shot in its direction would really attach (`previewHook`), so a stray
+// drone near the ray can't hijack the shot.
 
 /** Fixed probe directions for auto-aim on solids, forward + upward. */
 const PROBES: [number, number][] = (
@@ -303,65 +311,310 @@ const PROBES: [number, number][] = (
   return [x / l, y / l];
 });
 
+/** Preferred direction (steep, moderately forward) and the default shot when nothing qualifies. */
 const IDEAL_X = 0.55;
 const IDEAL_Y = -0.835;
-const DANGER_Y = STREET_Y - 260;
+/** Preferred horizontal distance to the hook. */
+const IDEAL_DX = 260;
+/** Swing hooks closer than this are never chosen (a roof-edge zip may be point-blank: it just vaults you up). */
+const AIM_MIN_DIST = 60;
+/** Hooks must be at least this far above the player. */
+const AIM_MIN_RISE = 30;
+/** Score bonus by target kind: drones swing cleanly, then floating structures, then roof edges. */
+const AIM_BONUS_ANCHOR = 40;
+const AIM_BONUS_FLOATING = 10;
+const AIM_BONUS_LEDGE = -30;
+/** Predicted swing: segments along the half swing from the player under the hook to the far side. */
+const ARC_SEGMENTS = 12;
+/** The rope reels in during the swing; half-swing time ~ ARC_REEL_TIME * sqrt(rope / GRAVITY). */
+const ARC_REEL_TIME = 1.6;
+/** The predicted swing should stay this far above the street... */
+const ARC_STREET_MARGIN = 160;
+/** ...costing this much per unit it dips below that line. */
+const ARC_STREET_PENALTY = 2;
+/** A swing that runs into a wall or the underside of something on the way down. */
+const ARC_BUMP_PENALTY = 320;
+/** A swing that ends on top of a floating sign/rail (you slide off it). */
+const ARC_PERCH_PENALTY = 40;
+/** Bumps after the low point of the swing cost this fraction (you have already gained ground). */
+const ARC_FAR_BUMP_FACTOR = 0.2;
+/**
+ * A hook nearly straight overhead gives no swing from a standstill (a dead
+ * hang): penalize a drop to the low point smaller than this fraction of the rope...
+ */
+const ARC_MIN_DROP = 0.12;
+/** ...this much per unit of fraction missing. */
+const ARC_DROP_PENALTY = 2000;
+/** Roof-edge zips always land you on a roof: their direction counts at least this well aligned. */
+const LEDGE_MIN_ALIGN = 0.5;
+
+/** Aim this far inside a roof corner / the end of a floating structure. */
+const LEDGE_AIM_INSET = 12;
+
+const aimScratch: number[] = [];
+const aimTargets: number[] = [];
+let sweepTop = false;
 
 /**
- * Score a potential hook point. Prefers steep, moderately forward targets whose
- * swing arc (lowest point = hook.y + rope length) stays well above the street.
+ * First solid (expanded by the player radius) crossed by the segment from
+ * (x0,y0) to (x1,y1), ignoring solid `skip`. Returns its index or -1; sets
+ * `sweepTop` when the segment lands on it (enters through, or right at, its top).
  */
-function aimScore(ux: number, uy: number, dist: number, dx: number, hy: number): number {
-  const align = ux * IDEAL_X + uy * IDEAL_Y; // -1..1
-  let sc = align * 400 - Math.abs(dx - 260) * 0.5;
-  const bottom = hy + dist;
-  if (bottom > DANGER_Y) sc -= (bottom - DANGER_Y) * 2;
+function sweepSolids(level: Level, x0: number, y0: number, x1: number, y1: number, skip: number): number {
+  const R = PLAYER_RADIUS;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const list = solidsInRange(level, (x0 < x1 ? x0 : x1) - R, (x0 < x1 ? x1 : x0) + R, aimScratch);
+  let bestT = 2;
+  let best = -1;
+  let bestTop = false;
+  for (let i = 0; i < list.length; i++) {
+    const idx = list[i];
+    if (idx === skip) continue;
+    const s = level.solids[idx];
+    const bx0 = s.x - R;
+    const bx1 = s.x + s.w + R;
+    const by0 = s.y - R;
+    const by1 = s.y + s.h + R;
+    let tmin = 0;
+    let tmax = 1;
+    let top = false;
+    if (dx === 0) {
+      if (x0 <= bx0 || x0 >= bx1) continue;
+    } else {
+      let t1 = (bx0 - x0) / dx;
+      let t2 = (bx1 - x0) / dx;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    if (dy === 0) {
+      if (y0 <= by0 || y0 >= by1) continue;
+    } else {
+      let t1 = (by0 - y0) / dy;
+      let t2 = (by1 - y0) / dy;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 >= tmin) {
+        tmin = t1;
+        top = dy > 0;
+      }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    if (tmin < bestT) {
+      bestT = tmin;
+      best = idx;
+      // Clipping a side this close to the top lands you on it (see the corner forgiveness in collide).
+      bestTop = top || y0 + dy * tmin - by0 <= MANTLE;
+    }
+  }
+  sweepTop = bestTop;
+  return best;
+}
+
+/** Index of the solid the player is standing on, or -1. */
+function standingOn(level: Level, px: number, py: number): number {
+  const feet = py + PLAYER_RADIUS;
+  const list = solidsInRange(level, px - PLAYER_RADIUS, px + PLAYER_RADIUS, aimScratch);
+  for (let i = 0; i < list.length; i++) {
+    const s = level.solids[list[i]];
+    if (px + PLAYER_RADIUS > s.x && px - PLAYER_RADIUS < s.x + s.w && s.y >= feet - 1 && s.y <= feet + 2) return list[i];
+  }
+  return -1;
+}
+
+/**
+ * Penalty (<= 0) for the swing a hook at (hx,hy) would start from (px,py):
+ * the player swings down under the hook and up the far side while the rope
+ * reels in. Landing on a roof ends the check without penalty.
+ */
+function swingPenalty(level: Level, px: number, py: number, hx: number, hy: number, rope: number, stand: number): number {
+  let pen = 0;
+  const ux0 = (px - hx) / rope;
+  const uy0 = (py - hy) / rope;
+  const drop = 1 - (py - hy) / rope;
+  if (drop < ARC_MIN_DROP) pen -= (ARC_MIN_DROP - drop) * ARC_DROP_PENALTY;
+  let reel = REEL_SPEED * ARC_REEL_TIME * Math.sqrt(rope / GRAVITY);
+  if (reel > rope - MIN_ROPE) reel = rope - MIN_ROPE;
+  if (reel < 0) reel = 0;
+  const streetLine = STREET_Y - ARC_STREET_MARGIN - PLAYER_RADIUS;
+  let deepest = py;
+  let x0 = px;
+  let y0 = py;
+  const half = ARC_SEGMENTS >> 1;
+  for (let k = 1; k <= ARC_SEGMENTS; k++) {
+    // Normalized blend: start -> straight down -> mirrored start.
+    let vx: number;
+    let vy: number;
+    if (k <= half) {
+      const f = k / half;
+      vx = ux0 * (1 - f);
+      vy = uy0 * (1 - f) + f;
+    } else {
+      const f = (k - half) / half;
+      vx = -ux0 * f;
+      vy = 1 - f + uy0 * f;
+    }
+    const l = Math.sqrt(vx * vx + vy * vy);
+    const r = rope - (reel * k) / ARC_SEGMENTS;
+    const x1 = hx + (vx / l) * r;
+    const y1 = hy + (vy / l) * r;
+    const hit = sweepSolids(level, x0, y0, x1, y1, stand);
+    if (hit >= 0) {
+      const s = level.solids[hit];
+      if (!sweepTop) pen -= k <= half ? ARC_BUMP_PENALTY : ARC_BUMP_PENALTY * ARC_FAR_BUMP_FACTOR;
+      else if (s.kind !== "building" && s.kind !== "tower") pen -= ARC_PERCH_PENALTY;
+      break;
+    }
+    if (y1 > deepest) deepest = y1;
+    x0 = x1;
+    y0 = y1;
+  }
+  if (deepest > streetLine) pen -= (deepest - streetLine) * ARC_STREET_PENALTY;
+  return pen;
+}
+
+/**
+ * Score a shot along unit (ux,uy) from (px,py) by where it would really attach
+ * (same rules as `previewHook`), or -Infinity when that hook is useless.
+ * With `anchor >= 0` the shot only counts if it reaches that drone. Scores
+ * that cannot beat `floor` may be returned without the (costly) swing check:
+ * its penalty is never positive. `stepOff` also accepts swing hooks that are
+ * not above the player (see the step-off pass in `autoAimDirection`).
+ */
+function shotScore(
+  level: Level,
+  px: number,
+  py: number,
+  ux: number,
+  uy: number,
+  stand: number,
+  anchor: number,
+  floor: number,
+  stepOff: boolean,
+): number {
+  const hit = raycast(level, px, py, ux, uy, HOOK_RANGE);
+  if (!hit) return -Infinity;
+  if (anchor >= 0 && (hit.kind !== HOOK_ANCHOR || hit.index !== anchor)) return -Infinity;
+  // The roof / structure you stand on is no place to go.
+  if (hit.kind === HOOK_SOLID && hit.index === stand) return -Infinity;
+  let hx = hit.x;
+  let hy = hit.y;
+  let bonus = AIM_BONUS_ANCHOR;
+  let ledge = false;
+  if (hit.kind === HOOK_SOLID) {
+    const b = level.solids[hit.index];
+    if (b.kind === "building" || b.kind === "tower") {
+      // Deep wall hits on buildings just pull you into the wall.
+      if (hy - b.y > LEDGE_GRAB) return -Infinity;
+      ledge = true;
+      bonus = AIM_BONUS_LEDGE;
+      if (hit.wall) {
+        hx = hx <= b.x + b.w * 0.5 ? b.x : b.x + b.w;
+        hy = b.y;
+      }
+    } else bonus = AIM_BONUS_FLOATING;
+  }
+  const dx = hx - px;
+  const dy = hy - py;
+  // Never backwards; only a roof-edge zip (it pulls you onto the roof) or a
+  // step-off hook may sit below you.
+  if (dx < 0 || (!ledge && !stepOff && dy > -AIM_MIN_RISE)) return -Infinity;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if ((!ledge && dist < AIM_MIN_DIST) || (hit.kind === HOOK_ANCHOR && dist > HOOK_RANGE)) return -Infinity;
+  let align = (dx * IDEAL_X + dy * IDEAL_Y) / dist; // -1..1
+  if (ledge && align < LEDGE_MIN_ALIGN) align = LEDGE_MIN_ALIGN;
+  let sc = align * 400 - Math.abs(dx - IDEAL_DX) * 0.5 + bonus;
+  // A ledge zip pulls you straight onto the roof; everything else swings.
+  if (!ledge && sc > floor) sc += swingPenalty(level, px, py, hx, hy, dist, stand);
   return sc;
 }
 
 /** Deterministically choose an auto-aim target. Returns a unit direction. */
 export function autoAimDirection(level: Level, px: number, py: number): [number, number] {
+  const stand = standingOn(level, px, py);
   let bestScore = -Infinity;
   let bx = IDEAL_X;
   let by = IDEAL_Y;
-
-  const as = level.anchors;
-  const lo = lowerBoundX(as, px - 80);
-  for (let i = lo; i < as.length; i++) {
-    const a = as[i];
-    if (a.x > px + HOOK_RANGE) break;
-    const dx = a.x - px;
-    const dy = a.y - py;
-    if (dy > -30) continue;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    if (dist > HOOK_RANGE || dist < 60) continue;
-    const ux = dx / dist;
-    const uy = dy / dist;
-    // Line of sight: a solid must not be in front of the anchor.
-    const hit = raycast(level, px, py, ux, uy, dist - 4, false);
-    if (hit) continue;
-    const sc = aimScore(ux, uy, dist, dx, a.y) + 40;
+  const consider = (tx: number, ty: number, anchor: number, minDist: number, stepOff: boolean): void => {
+    const dx = tx - px;
+    const dy = ty - py;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < minDist || d > HOOK_RANGE) return;
+    const ux = dx / d;
+    const uy = dy / d;
+    const sc = shotScore(level, px, py, ux, uy, stand, anchor, bestScore, stepOff);
     if (sc > bestScore) {
       bestScore = sc;
       bx = ux;
       by = uy;
     }
-  }
+  };
+  /** Underside of floating structure `s`, near the preferred distance. */
+  const considerUnderside = (s: Level["solids"][number], stepOff: boolean): void => {
+    let tx = px + IDEAL_DX;
+    if (tx < s.x + LEDGE_AIM_INSET) tx = s.x + LEDGE_AIM_INSET;
+    if (tx > s.x + s.w - LEDGE_AIM_INSET) tx = s.x + s.w - LEDGE_AIM_INSET;
+    consider(tx, s.y + s.h - 1, -1, AIM_MIN_DIST, stepOff);
+  };
 
+  // Drones ahead.
+  const as = level.anchors;
+  for (let i = lowerBoundX(as, px); i < as.length; i++) {
+    const a = as[i];
+    if (a.x > px + HOOK_RANGE) break;
+    if (a.y - py <= -AIM_MIN_RISE) consider(a.x, a.y, i, AIM_MIN_DIST, false);
+  }
+  // Floating structures and roof edges ahead.
+  const list = solidsInRange(level, px, px + HOOK_RANGE, aimTargets);
+  for (let i = 0; i < list.length; i++) {
+    const s = level.solids[list[i]];
+    if (s.kind === "building" || s.kind === "tower") {
+      if (s.x > px) consider(s.x + LEDGE_AIM_INSET, s.y + LEDGE_AIM_INSET, -1, 1, false);
+    } else if (s.x + s.w > px) considerUnderside(s, false);
+  }
+  // Fixed probes catch whatever else is up there.
   for (let i = 0; i < PROBES.length; i++) {
-    const ux = PROBES[i][0];
-    const uy = PROBES[i][1];
-    const hit = raycast(level, px, py, ux, uy, HOOK_RANGE, false);
-    if (!hit || hit.t < 110) continue;
-    const sol = level.solids[hit.index];
-    const grounded = sol.kind === "building" || sol.kind === "tower";
-    // Deep wall hits on buildings just pull you into the wall: avoid them.
-    if (grounded && hit.wall && hit.y > sol.y + LEDGE_GRAB) continue;
-    const sc = aimScore(ux, uy, hit.t, hit.x - px, hit.y) + (grounded ? -30 : 10);
+    const sc = shotScore(level, px, py, PROBES[i][0], PROBES[i][1], stand, -1, bestScore, false);
     if (sc > bestScore) {
       bestScore = sc;
-      bx = ux;
-      by = uy;
+      bx = PROBES[i][0];
+      by = PROBES[i][1];
+    }
+  }
+
+  const on = stand >= 0 ? level.solids[stand] : null;
+  if (bestScore === -Infinity && on !== null && on.kind !== "building" && on.kind !== "tower") {
+    // Standing on a sign, billboard, rail or jib (a wide one is a respawn
+    // spot) with nothing worth hooking above: rather than a shot that catches
+    // nothing, step off toward a drone or structure ahead at or below this
+    // level (only reachable if the platform itself does not block the rope).
+    for (let i = lowerBoundX(as, px); i < as.length; i++) {
+      const a = as[i];
+      if (a.x > px + HOOK_RANGE) break;
+      if (a.y - py > -AIM_MIN_RISE) consider(a.x, a.y, i, AIM_MIN_DIST, true);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const s = level.solids[list[i]];
+      if (s.kind !== "building" && s.kind !== "tower" && s.x + s.w > px) considerUnderside(s, true);
+    }
+  }
+
+  if (bestScore === -Infinity && stand < 0 && previewHook(level, px, py, IDEAL_X, IDEAL_Y)) {
+    // Nothing worth hooking while airborne: rather than let the default shot
+    // catch something rejected above (a point-blank drone, a deep wall), fire
+    // where it catches nothing and keep flying; held auto-aim retries soon.
+    for (let i = PROBES.length - 1; i >= 0; i--) {
+      if (!previewHook(level, px, py, PROBES[i][0], PROBES[i][1])) return [PROBES[i][0], PROBES[i][1]];
     }
   }
   return [bx, by];
@@ -518,7 +771,8 @@ function collide(level: Level, s: SimState): void {
       }
       s.grounded = true;
       s.slick = b.kind !== "building" && b.kind !== "tower";
-      if (b.w >= 80) {
+      // Only real roofs become respawn spots: floating tops can strand a standing player.
+      if (b.w >= 80 && !s.slick) {
         // Respawn spot: where we stand, but keep a runway before the roof edge.
         let sx = s.x;
         const maxX = b.x + b.w - (b.w > 300 ? 160 : b.w * 0.5);
