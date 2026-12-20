@@ -54,7 +54,140 @@ const BLACK = 0x000000;
 /** The street's "you die here" red: identical every day, used by nothing else. */
 export const DANGER = 0xff2448;
 
+// ---------------------------------------------------------------- hue tools (level load only: these allocate)
+
+/** 0xRRGGBB -> [hue in degrees, saturation 0..1, value 0..1]. */
+function toHsv(hex: number): [number, number, number] {
+  const r = ((hex >> 16) & 255) / 255;
+  const g = ((hex >> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d > 1e-6) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return [h, max > 1e-6 ? d / max : 0, max];
+}
+
+function fromHsv(h: number, s: number, v: number): number {
+  const hh = (((h % 360) + 360) % 360) / 60;
+  const c = v * s;
+  const x = c * (1 - Math.abs((hh % 2) - 1));
+  const m = v - c;
+  const i = Math.floor(hh);
+  const r = i === 0 || i === 5 ? c : i === 1 || i === 4 ? x : 0;
+  const g = i === 1 || i === 2 ? c : i === 0 || i === 3 ? x : 0;
+  const b = i === 3 || i === 4 ? c : i === 2 || i === 5 ? x : 0;
+  const ch = (k: number) => Math.max(0, Math.min(255, Math.round((k + m) * 255)));
+  return (ch(r) << 16) | (ch(g) << 8) | ch(b);
+}
+
+/** Signed shortest way from hue `b` to hue `a`, -180..180 degrees. */
+function hueGap(a: number, b: number): number {
+  let d = (a - b) % 360;
+  if (d > 180) d -= 360;
+  else if (d < -180) d += 360;
+  return d;
+}
+
+const DANGER_HUE = toHsv(DANGER)[0];
+/** Degrees of hue every neon colour keeps from the danger red; the air keeps more. */
+const NEON_CLEAR = 18;
+const AIR_CLEAR = 28;
+/** Degrees of hue the air keeps from the primary neon (turned by at most `AIR_TURN`), and from the secondary. */
+const AIR_PRIMARY = 36;
+const AIR_SECONDARY = 34;
+const AIR_TURN = 24;
+/** The air never ends up further than this from the palette's own haze hue (once that is out of the red). */
+const AIR_REACH = 30;
+
+/**
+ * A bright, saturated colour whose hue is within `clear` degrees of the
+ * street's red is turned to the edge of that zone, on the side it already
+ * leans to: reds become hot pink or red-orange and keep their saturation and
+ * brightness. Anything else comes back unchanged.
+ */
+function clearOfDanger(hex: number, clear = NEON_CLEAR): number {
+  const [h, s, v] = toHsv(hex);
+  if (s < 0.3 || v < 0.35) return hex;
+  const d = hueGap(h, DANGER_HUE);
+  if (Math.abs(d) >= clear) return hex;
+  return fromHsv(DANGER_HUE + (d < 0 ? -clear : clear), s, v);
+}
+
+function css(hex: number): string {
+  return `#${(hex & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * The danger-red rule, applied to a day's palette before the theme is built
+ * from it: nothing but the street may read as the danger red, so the neon
+ * colours (primary, secondary, accent, window tints) of a palette that sits on
+ * that red are moved just clear of it. A "crimson" day still burns, but its
+ * roof edges, rope and signs are hot pink, not the colour of the kill plane.
+ * Palettes that are already clear come back as they are (the same object).
+ *
+ * The renderer builds its theme from `dangerSafe(level.palette)`;
+ * `buildGLTheme` itself stays faithful to whatever palette it is given.
+ */
+export function dangerSafe(p: Palette): Palette {
+  const fix = (c: string) => {
+    const hex = parseColor(c);
+    const out = clearOfDanger(hex);
+    return out === hex ? c : css(out);
+  };
+  const primary = fix(p.primary);
+  const secondary = fix(p.secondary);
+  const accent = fix(p.accent);
+  const windows = p.windows.map(fix);
+  if (primary === p.primary && secondary === p.secondary && accent === p.accent && windows.every((w, i) => w === p.windows[i])) return p;
+  return { ...p, primary, secondary, accent, windows };
+}
+
+/**
+ * The colour of the air (haze, fog, distance) from the palette's haze. The
+ * palettes put the haze on top of one of their neons, which paints the whole
+ * frame in a single colour; here it is muted (atmosphere has less saturation
+ * than light) and turned away from the danger red, the primary and, where
+ * there is room, the secondary, so the lights in front of it keep a hue of
+ * their own.
+ */
+function airColor(hazeHex: number, primaryHex: number, secondaryHex: number): number {
+  let [h] = toHsv(hazeHex);
+  const [, s, v] = toHsv(hazeHex);
+  const hp = toHsv(primaryHex)[0];
+  const hs = toHsv(secondaryHex)[0];
+  const red = (hue: number) => Math.abs(hueGap(hue, DANGER_HUE)) < AIR_CLEAR;
+  // Out of the red, on the side the primary is not on.
+  if (red(h)) h = DANGER_HUE + (hueGap(hp, DANGER_HUE) < 0 ? AIR_CLEAR : -AIR_CLEAR);
+  const h1 = h;
+  const dp = hueGap(h, hp);
+  if (Math.abs(dp) < AIR_PRIMARY) {
+    const to = h + (dp < 0 ? -1 : 1) * Math.min(AIR_TURN, AIR_PRIMARY - Math.abs(dp));
+    if (!red(to)) h = to;
+  }
+  const ds = hueGap(h, hs);
+  if (Math.abs(ds) < AIR_SECONDARY) {
+    // Away from the secondary too (drones must not dissolve into the air), as long as that stays out of the red,
+    // clear of the primary and within reach of the palette's own hue. The short way out first; when the air sits
+    // right on the secondary, the other way.
+    const ok = (hue: number) => !red(hue) && Math.abs(hueGap(hue, hp)) >= AIR_PRIMARY - 6 && Math.abs(hueGap(hue, h1)) <= AIR_REACH;
+    const dir = ds < 0 ? -1 : 1;
+    const near = h + dir * (AIR_SECONDARY - Math.abs(ds));
+    const far = h1 - dir * AIR_REACH;
+    if (ok(near)) h = near;
+    else if (Math.abs(ds) < 2 && ok(far)) h = far;
+  }
+  return fromHsv(h, Math.min(0.54, s * 0.62), v * 0.76);
+}
+
 export interface GLTheme {
+  /** The palette this theme was built from (in the renderer: the level's palette after `dangerSafe`). */
   palette: Palette;
   weather: Weather;
   /** Player, rope, roof edges, hook undersides. */
@@ -81,6 +214,7 @@ export interface GLTheme {
   metalDark: Rgb;
   /** 1..3 window light colours. */
   windows: Rgb[];
+  /** The air's own colour: the palette haze, muted and turned away from the neon hues and the danger red. */
   haze: Rgb;
   /** Distant air: the horizon sky thickened with haze. */
   skyHaze: Rgb;
@@ -117,17 +251,22 @@ export function litAlbedo(color: Rgb, ambient: Rgb): Rgb {
 }
 
 export function buildGLTheme(p: Palette, weather: Weather): GLTheme {
+  // Neon: exactly as the palette has it (see `dangerSafe` for the palette pass the renderer applies first).
   const primary = parseColor(p.primary);
   const secondary = parseColor(p.secondary);
   const accent = parseColor(p.accent);
   const building = parseColor(p.building);
   const edge = parseColor(p.buildingEdge);
-  const haze = parseColor(p.haze);
+  // Air: muted, with a hue of its own (see airColor).
+  const haze = airColor(parseColor(p.haze), primary, secondary);
   const skyTop = parseColor(p.skyTop);
   const skyBottom = parseColor(p.skyBottom);
   const windows = (p.windows.length > 0 ? p.windows.slice(0, 3) : [p.primary]).map((w) => rgb(parseColor(w)));
   const skyHaze = mixHex(skyBottom, haze, 0.35);
-  const fog = weather === "fog" ? mixHex(skyHaze, WHITE, 0.12) : weather === "snow" ? mixHex(skyHaze, WHITE, 0.2) : skyHaze;
+  // Fog is milky: part of the colour drains out of the air as it thickens. Falling snow keeps the night's colour.
+  const grey = toHsv(skyHaze)[2] * 255;
+  const milk = (k: number) => mixHex(skyHaze, (Math.round(grey * 0.8) << 16) | (Math.round(grey * 0.84) << 8) | Math.round(grey * 0.88), k);
+  const fog = weather === "fog" ? mixHex(milk(0.34), WHITE, 0.1) : weather === "snow" ? mixHex(milk(0.1), WHITE, 0.15) : skyHaze;
 
   // Ambient: a grey of the weather's level, tinted a little by the air colour (normalized so the tint does not darken it).
   const air = rgb(mixHex(WHITE, mixHex(skyHaze, haze, 0.5), 0.45));

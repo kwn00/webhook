@@ -109,8 +109,11 @@ void main() {
     // Close to the beam the haze stops adding to what is behind it and covers it instead: on a bright
     // foggy day red light over pale violet would read as pink, and this red must stay this red.
     float cover = k4 * k4 * k4;
-    vec3 col = uHaze * body * 0.5 * (1.0 - cover) + uDanger * (red * 0.6 + cover * 0.16);
-    fragColor = sceneOut(vec4(col, min(body * 0.46 * (1.0 - cover) + red * 0.14 + cover * 0.8, 0.94)));
+    // The haze itself takes the beam's colour as it sinks towards it (it is lit from below), and the red wisps
+    // cover part of what is behind them: red over a pale background stays red instead of adding up to pink.
+    vec3 air = mix(uHaze, uDanger * 0.7, k2 * 0.75);
+    vec3 col = air * body * 0.5 * (1.0 - cover) + uDanger * (red * 0.6 + cover * 0.16);
+    fragColor = sceneOut(vec4(col, min(body * 0.46 * (1.0 - cover) + red * 0.34 + cover * 0.8, 0.94)));
     return;
   }
   // The road, in perspective: the line is its far edge.

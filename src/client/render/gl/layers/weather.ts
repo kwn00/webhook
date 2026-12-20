@@ -210,7 +210,7 @@ void main() {
   float bank = smoothstep(lo, lo + 0.42, n);
   float a = uFogCol.a * (uProfile.z * sqrt(h) + (1.0 - uProfile.z) * bank * h * (2.0 - h));
   a *= 1.0 - 0.75 * smoothstep(uBank.w, uBank.w + 220.0, vWorld.y);
-  a *= mix(uLine.x, 1.0, smoothstep(0.0, 150.0, uLine.y - vWorld.y));
+  a *= mix(uLine.x, 1.0, smoothstep(0.0, 250.0, uLine.y - vWorld.y));
   vec3 col = uFogCol.rgb * (0.8 + 0.36 * n + uBank.z) + glow;
   fragColor = sceneOut(vec4(col * a, a));
 }
@@ -615,7 +615,8 @@ export class Weather implements Layer {
       // Lightning: every drop glints for an instant.
       const rain = this.kind === "rain";
       const size = Math.max(0.72, Math.min(1.3, Math.sqrt(this.cssH / 720)));
-      prog.u4f("uLook", this.ownLight + (rain ? 1.5 : 0.5) * flash, this.catchLight, 1 + (rain ? 0.9 : 0.2) * flash, size);
+      // A glint, not a white-out: the drops brighten a little, they do not turn into a wall of white streaks.
+      prog.u4f("uLook", this.ownLight + (rain ? 0.55 : 0.3) * flash, this.catchLight, 1 + (rain ? 0.3 : 0.15) * flash, size);
       prog.u4f("uMisc", 0.62 / f.view.dpr, this.softEnds, rain ? FULL_STREAK * size : 0, 0);
     }
     f.st.setBlend(Blend.PREMULT);
@@ -655,8 +656,9 @@ export class Weather implements Layer {
     prog.u4f("uProfile", top, 1 / span, cfg[o + 2], front ? 0.5 : 0.34);
     prog.u4f("uScale", sax, say, sbx, sby);
     prog.u4f("uScroll", wrap(kx * sax - this.driftA * k + (front ? 0.37 : 0), 1), wrap(ky * say + this.driftY, 1), wrap(kx * sbx - this.driftB * k, 1), wrap(ky * sby - this.driftY * 2.3, 1));
-    prog.u4f("uBank", front ? 0.5 : 0.56, front ? 0.22 : 0.16, 0.5 * flash, front ? STREET_Y + 40 : STREET_Y + 400);
-    prog.u4f("uLine", front ? 0.22 : 1, STREET_Y - 4, 0, 0);
+    prog.u4f("uBank", front ? 0.5 : 0.56, front ? 0.22 : 0.16, 0.26 * flash, front ? STREET_Y + 40 : STREET_Y + 400);
+    // Both layers thin out over the street: pale fog lit red from below reads as pink, and the danger red must stay red.
+    prog.u4f("uLine", front ? 0.14 : 0.45, STREET_Y - 4, 0, 0);
     f.st.bindTexture(NOISE_UNIT, noise.handle);
     f.st.setBlend(Blend.PREMULT);
     quad.draw();

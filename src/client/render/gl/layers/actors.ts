@@ -7,9 +7,16 @@
  *   OVERLAY  aim reticle (world coordinates, crisp) and ghost name tags (CSS px)
  *
  * Helpers: `actors-rig.ts` (the procedural character), `actors-scarf.ts`
- * (cloth), `actors-rope.ts` (the cable and claw). The body is a dark lit
- * silhouette inside a thin primary outline, with hot trim, visor and scarf:
- * the scarf and visor carry the read when the runner is 20 px tall.
+ * (cloth), `actors-rope.ts` (the cable and claw).
+ *
+ * The hero must be the first thing the eye finds in every frame, on a phone
+ * too, where the whole runner is ~30 CSS px tall. So it is drawn larger than
+ * life (`PLAYER_SCALE`; feet stay on the roof, the rope hand on the rope) and
+ * built as a stack that separates from any background: a soft dark pocket
+ * (against bright signs, the moon, hot roof lines), a two-lobe primary halo
+ * (against the dark city), a hot primary outline at least ~1.5 CSS px wide, the
+ * dark lit suit, then visor, chest core and scarf as the hottest accents.
+ * Ghosts are the same rig a little smaller, as holograms.
  *
  * Everything collidable stays where the frame says: the collision circle's
  * centre is the body's core and standing feet touch its bottom.
@@ -29,8 +36,11 @@ import { Rope } from "./actors-rope";
 const R = PLAYER_RADIUS;
 const TAU = Math.PI * 2;
 const TRAIL_LEN = 36;
+/** Visual size of the hero and of ghosts relative to the rig's 46-unit design. Cosmetic: collision is the frame's circle. */
+const PLAYER_SCALE = 1.32;
+const GHOST_SCALE = 1.1;
 const SCARF_NODES = 13;
-const SCARF_SEG = 3.7;
+const SCARF_SEG = 3.9;
 const GHOST_SCARF_NODES = 8;
 const GHOST_SCARF_SEG = 4.4;
 const MAX_GHOSTS = 8;
@@ -44,6 +54,8 @@ const ECHO_LIFE = 0.17;
 const SPAWN_TIME = 0.55;
 const READY_PULSE = 1.1;
 const ACQUIRE_TIME = 0.3;
+/** Emissive gain of the hero's outline: above the bloom threshold, below white-out, so it stays the primary colour. */
+const RIM_GAIN = 2;
 const TAG = textStyle(11, 700);
 const TAG_STEP = 15;
 const MAX_TAGS = 16;
@@ -117,7 +129,7 @@ class Ghost {
   drawn = false;
 
   constructor(seed: number) {
-    this.rig = new Rig(GHOST_SCARF_NODES, GHOST_SCARF_SEG, seed);
+    this.rig = new Rig(GHOST_SCARF_NODES, GHOST_SCARF_SEG, seed, GHOST_SCALE);
   }
 }
 
@@ -140,11 +152,13 @@ function skin(): RigSkin {
     visorGain: 1,
     trimAlpha: 1,
     hair: 1,
+    core: 0,
+    scarf: 1,
   };
 }
 
 export class Actors implements Layer {
-  private readonly player = new Rig(SCARF_NODES, SCARF_SEG, 0);
+  private readonly player = new Rig(SCARF_NODES, SCARF_SEG, 0, PLAYER_SCALE);
   private readonly rope = new Rope();
   private readonly trail = new Trail(TRAIL_LEN);
   private readonly ghosts: Ghost[] = [];
@@ -192,22 +206,25 @@ export class Actors implements Layer {
   setLevel(_level: Level, theme: GLTheme): void {
     const s = this.skin;
     const prim = theme.primary.hex;
-    s.rim = prim;
-    s.rimGain = 1.25;
+    // The outline leans to white: the same hue as the roof lines and the rope, but visibly hotter than both.
+    s.rim = mixHex(prim, 0xffffff, 0.24);
+    s.rimGain = RIM_GAIN;
     s.rimAlpha = 1;
     // Dark suit: an albedo under the scene light, so the runner's own glow, roof neon and drones play on it.
     s.body = mixHex(0x1b2030, prim, 0.06);
     s.back = mixHex(0x0e111a, prim, 0.04);
-    s.panel = mixHex(0x363d55, prim, 0.1);
+    s.panel = mixHex(0x414a66, prim, 0.14);
     s.fillAlpha = 1;
     s.lit = 1;
     s.additive = 0;
     s.fillGain = 1;
     s.trim = prim;
-    s.trimGain = 2.2;
+    s.trimGain = 2.6;
     s.visor = mixHex(prim, 0xffffff, 0.3);
-    s.visorGain = 4.6;
+    s.visorGain = 5;
     s.trimAlpha = 1;
+    s.core = 1;
+    s.scarf = 1.18;
     // Scarf: primary at the knot to secondary at the tip.
     const sec = theme.secondary.hex;
     for (let i = 0; i < SCARF_NODES; i++) {
@@ -450,7 +467,8 @@ export class Actors implements Layer {
     const th = f.theme;
     const spawn = this.t0 - this.spawnAt;
     const boost = spawn >= 0 && spawn < SPAWN_TIME ? 1.5 * (1 - spawn / SPAWN_TIME) : 0;
-    f.lights.point(p.x, p.y - 6, 260 + 120 * f.speedSmooth, th.primary, 1.3 + boost);
+    // Enough to tint what the runner passes, not enough to turn the roof under their feet into a bright slab.
+    f.lights.point(p.x, p.y - 6, 220 + 110 * f.speedSmooth, th.primary, 0.9 + boost);
     const rope = this.rope;
     if (rope.visible && rope.glow > 0.02) {
       const c = p.ledge && p.hooked ? th.accent : th.primary;
@@ -572,31 +590,39 @@ export class Actors implements Layer {
       const age = (t - this.echoAt[i]) / ECHO_LIFE;
       if (age < 0.12 || age >= 1) continue;
       const c = mixHex(prim, sec, age);
-      Rig.wisp(b, this.echo, i * JOINT_FLOATS, c, 0.36 * (1 - age) * (1 - age));
+      Rig.wisp(b, this.echo, i * JOINT_FLOATS, PLAYER_SCALE, c, 0.36 * (1 - age) * (1 - age));
     }
 
-    // Halo: the dark silhouette always has light behind it.
+    // Separation from whatever is behind: a soft dark pocket first (bright signs, the moon, a hot roof line), then
+    // light in the runner's own colour (the dark city): a wide soft halo and a tight, strong core around the torso.
     const ring = t - this.ringAt;
     const cx = (J[HIP * 2] + J[HEAD * 2]) * 0.5;
     const cy = (J[HIP * 2 + 1] + J[HEAD * 2 + 1]) * 0.5;
+    const reach = Math.max(46, hair * 30);
+    b.mode(1, 0, 0);
+    b.glow(cx, cy, reach * 1.15, 0x000000, 0.5);
+    // (Kept under the bloom threshold over a bright sky: the pocket takes off what the halo adds, so the light
+    // stays a halo and never becomes a white ball when a ring burst or a sign adds to it.)
     b.mode(1, 1, 0);
-    b.glow(cx, cy, Math.max(44, hair * 24) + 22 * f.speed01, prim, 0.55);
-    if (ring >= 0 && ring < 0.4) b.glow(cx, cy, 70, th.accent.hex, 0.7 * (1 - ring / 0.4));
+    b.glow(cx, cy, reach * 1.7 + 26 * f.speed01, prim, 0.26);
+    b.glow(cx, cy, reach * 0.8, prim, 0.5);
+    if (ring >= 0 && ring < 0.4) b.glow(cx, cy, 70, th.accent.hex, 0.34 * (1 - ring / 0.4));
 
     // Rope, from the rope hand; the body is drawn over its end.
     this.rope.draw(b, t, J[HAF * 2], J[HAF * 2 + 1], p.hooked, p.ledge, p.hookX, p.hookY, hair, prim, th.accent.hex, th.primaryHot.hex);
 
     const s = this.skin;
     s.hair = hair;
-    s.rimWidth = Math.max(0.8, hair * 0.85);
-    s.rimGain = spawning ? 1.25 + 3 * (1 - spawn) : 1.25;
-    rig.draw(b, s, spawning ? Math.min(1, 0.25 + spawn * 3) : 1, this.scarfColors, 1.9, rig.rope);
+    // The outline is what reads at phone size: never thinner than ~1.5 CSS px, hot enough to bloom a little.
+    s.rimWidth = Math.max(1.5, hair * 1.5);
+    s.rimGain = spawning ? RIM_GAIN + 3 * (1 - spawn) : RIM_GAIN;
+    rig.draw(b, s, spawning ? Math.min(1, 0.25 + spawn * 3) : 1, this.scarfColors, 2.4, rig.rope);
 
     if (spawning) {
       // Beam-in: the body arrives as light and cools into the suit.
       const k = (1 - spawn) * (1 - spawn);
       b.mode(2.6, 1, 0);
-      Rig.shapes(b, J, 0, 0.5, prim, prim, prim, k * 0.9);
+      Rig.shapes(b, J, 0, PLAYER_SCALE, 0.5, prim, prim, prim, k * 0.9);
       b.mode(1, 1, 0);
       b.glowLine(p.x, p.y - 300 * (1 - spawn) - 40, p.x, p.y + R, 30 + 50 * k, prim, 0.75 * k, 2.5);
     }
@@ -606,7 +632,7 @@ export class Actors implements Layer {
       b.mode(2.2, 1, 0);
       for (let k = 0; k < 2; k++) {
         const u = (t * READY_PULSE + k * 0.5) % 1;
-        b.ring(p.x, cy, 20 + u * 34, v.px(1.8), prim, (1 - u) * 0.7);
+        b.ring(p.x, cy, 28 + u * 44, v.px(1.8), prim, (1 - u) * 0.7);
       }
     }
   }
@@ -730,6 +756,9 @@ export class Actors implements Layer {
     for (let i = 0; i < list.length; i++) {
       const gh = list[i];
       if (gh.alpha <= 0.02 || !v.near(gh.x, gh.y, R)) continue;
+      // A tag never sits on the hero: it is gone while its ghost overlaps the runner (the start roof, a shared line).
+      const a = gh.alpha * Math.max(0, (this.clear(f, gh.x, gh.y) - 0.12) / 0.88);
+      if (a <= 0.02) continue;
       const g = this.slot(gh.id);
       const color = g ? g.color : parseColorCached(gh.color);
       const tag = f.text.get(gh.name, TAG);
@@ -750,7 +779,6 @@ export class Actors implements Layer {
         this.tagY[placed] = sy;
         placed++;
       }
-      const a = gh.alpha * (0.3 + 0.7 * this.clear(f, gh.x, gh.y));
       const mid = sy - tag.h * 0.5;
       // Backing pill, a colour pip, then the name.
       b.mode(1, 0, 0);

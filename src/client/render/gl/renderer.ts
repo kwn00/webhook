@@ -42,7 +42,7 @@ import { Structures } from "./layers/structures";
 import { Weather } from "./layers/weather";
 import { Lights } from "./lights";
 import { Post, type PostParams } from "./post";
-import { DEFAULT_PALETTE, type GLTheme, buildGLTheme } from "./theme";
+import { DEFAULT_PALETTE, type GLTheme, buildGLTheme, dangerSafe } from "./theme";
 import { View } from "./view";
 
 const MAX_DPR_HIGH = 2;
@@ -382,7 +382,8 @@ export class GLRenderer implements GameRenderer {
 
   private applyLevel(core: Core, level: Level): void {
     const ctx = core.ctx;
-    const theme = buildGLTheme(level.palette, level.weather);
+    // The danger-red rule: neon colours that sit on the street's red are moved clear of it before anything is derived.
+    const theme = buildGLTheme(dangerSafe(level.palette), level.weather);
     ctx.theme = theme;
     ctx.level = level;
     ctx.env.lightning = 0;

@@ -251,6 +251,10 @@ void main() {
     // Lighter under the roof edge, sinking into shadow further down.
     alb *= 0.78 + 0.5 * exp(-y / 210.0);
     c = alb * light;
+    // Walls stay dark whatever shines on them: neon tints a wall, it never turns it into a bright slab
+    // (play-plane solids are the darkest shapes on screen). A soft knee: untouched below ~0.29, 0.5 at 1.
+    float peak = max(c.r, max(c.g, c.b));
+    c *= min(1.0, (0.2 + 0.3 * peak) / max(peak, 1e-3));
     float h = clamp((vWorldY - 520.0) / 980.0, 0.0, 1.0);
     vec3 sky = mix(uSkyHi, uSkyLo, h * h);
     // Glass mirrors the sky in broad diagonal sheets.

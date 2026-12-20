@@ -22,7 +22,7 @@ import { Blend } from "../core/context";
 import type { Program } from "../core/shader";
 import { Texture } from "../core/texture";
 import { type FrameCtx, type Layer, Pass, type RenderCtx } from "../frame";
-import type { GLTheme, Rgb } from "../theme";
+import type { GLTheme } from "../theme";
 import type { Quality } from "../../../types";
 import { type V3, WHITE3 as WHITE, airOf, luma3 as luma, mix3 as mix } from "./sky-air";
 import { NOISE_SIZE, hash01, noisePixels } from "./sky-noise";
@@ -45,6 +45,8 @@ const SLOT = 12;
 const STRIKE_START = 2;
 const STRIKE_SPAN = 4;
 const STRIKE_LIFE = 0.9;
+/** Share of the lightning level that lights the cloud deck (the bolt itself keeps its full brightness). */
+const SHEET = 0.72;
 /** Shooting stars: one candidate per slot. */
 const METEOR_SLOT = 7;
 const METEOR_LIFE = 0.75;
@@ -58,6 +60,19 @@ function smooth01(x: number): number {
 }
 
 /** A flash pulse: eased rise over `rise` seconds from `at`, exponential decay with time constant `tau`. */
+/** Time of slot `slot`'s lightning strike, or -1 when that slot stays dark. */
+function strikeAt(seed: number, slot: number): number {
+  return hash01(seed ^ 0x77, slot) < 0.85 ? slot * SLOT + STRIKE_START + STRIKE_SPAN * hash01(seed ^ 0x51, slot) : -1;
+}
+
+/** The first strike at or after time `t` on a rain day with this level seed (for tools that want to look at one). */
+export function nextStrike(seed: number, t: number): number {
+  for (let slot = Math.floor(t / SLOT); ; slot++) {
+    const at = strikeAt(seed >>> 0, slot);
+    if (at >= t) return at;
+  }
+}
+
 function pulse(age: number, at: number, rise: number, tau: number): number {
   const a = age - at;
   if (a <= 0) return 0;
@@ -86,7 +101,6 @@ export class Sky implements Layer {
   /** Nominal width of the view in world units (from the canvas shape), for placing the sun/moon. */
   private viewW = 1530;
   /** Flash colour (lightning) for lights and post. */
-  private flashColor: Rgb | null = null;
   private flashR = 0.8;
   private flashG = 0.88;
   private flashB = 1;
@@ -240,7 +254,9 @@ export class Sky implements Layer {
       set("uSun2", lowC);
       p.u4f("uSunP", -0.12 + 0.2 * h(4), 5.2 + 2.2 * h(5), 0.62, 1.12);
       set("uBodyGlow", mix(lowC, hi, 0.35));
-      p.u4f("uBodyP", scatter * 1.1, halo * 0.9, 0, 46);
+      // A sun lights the air around it, but the sky stays a night sky: the wide scatter is kept low so the upper
+      // half of the frame does not turn into one bright field of the haze colour.
+      p.u4f("uBodyP", scatter * 0.62, halo * 0.9, 0, 46);
     } else {
       this.bodyR = 62 + 30 * h(2);
       this.bodyY = HORIZON - 250 - 110 * h(3);
@@ -278,7 +294,6 @@ export class Sky implements Layer {
     this.flashR = fc[0] * 0.92;
     this.flashG = fc[1] * 0.96;
     this.flashB = fc[2];
-    this.flashColor = theme.white;
     if (weather === "rain") {
       p.u3f("uFlashCol", this.flashR, this.flashG, this.flashB);
       p.u4f("uFlash", 0, 0, 0, 0);
@@ -313,8 +328,9 @@ export class Sky implements Layer {
   light(f: FrameCtx): void {
     const e = f.env.lightning;
     if (e <= 0.01) return;
-    f.lights.global(this.flashR * e * 0.3, this.flashG * e * 0.3, this.flashB * e * 0.3);
-    if (!this.low && this.flashColor && e > 0.5) f.post.flash(this.flashColor, 0.045 * e);
+    // The strike is told by the sky (the lit cloud deck, the bolt) and by lit surfaces answering it. No full-screen
+    // flash on top: six systems react to one strike, and their sum has to stay comfortable to look at.
+    f.lights.global(this.flashR * e * 0.24, this.flashG * e * 0.24, this.flashB * e * 0.24);
   }
 
   draw(f: FrameCtx, pass: Pass): void {
@@ -346,7 +362,7 @@ export class Sky implements Layer {
         const age = f.t - (slot * SLOT + STRIKE_START + STRIKE_SPAN * hash01(this.seed ^ 0x51, slot));
         // The channel itself shows on about half the strikes, and only while a pulse is fresh.
         const bolt = hash01(this.seed ^ 0xb1, slot) < 0.55 ? Math.max(pulse(age, 0, 0.02, 0.05), 0.5 * pulse(age, 0.2, 0.02, 0.06)) : 0;
-        p.u4f("uFlash", e, sx, bolt, hash01(this.seed ^ 0xc7, slot));
+        p.u4f("uFlash", e * SHEET, sx, bolt, hash01(this.seed ^ 0xc7, slot));
       } else {
         p.u4f("uFlash", 0, 0, 0, 0);
       }

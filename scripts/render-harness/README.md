@@ -33,6 +33,7 @@ Options:
 | `--days` | `2026-12-19,2026-12-21` | course days (each has its own palette + weather) |
 | `--sizes` | `1280x720,844x390,390x844` | viewports; sizes under 900x500 use DPR 3 like a phone |
 | `--points` | `0.04,zip,ring+3,low,splash,checkpoint2,0.62,finish+30` | moments to capture (see below) |
+| `--warm <n>` | 90 | frames rendered before each shot so trails, particles and animation are live; fewer is faster on the software GPU |
 | `--quality` | `high` | renderer quality for screenshots |
 | `--dpr` | 3 under 900x500, else 1 | device pixel ratio of the page |
 | `--zoom <f>` | 1 | camera zoom multiplier for close-ups; the camera centres on the player |
@@ -66,8 +67,11 @@ Canvas 2D only:
 Points are run fractions (`0.5`), event marks found by a pre-pass (`ring`,
 `checkpoint1..3`, `finish`, `fast` = first time over 1700 u/s, `low` = lowest
 point of the run), a mark plus ticks (`finish+30`), `splash` (a fake fall at the
-lowest point; bots rarely fall) or `zip` (a forced ledge zip after the first
-ring; bots never hold one).
+lowest point; bots rarely fall), `zip` (a forced ledge zip after the first
+ring; bots never hold one), `ready` (phase "ready": the runner idle on the
+start roof before the first press), `title` (the same under the title screen's
+drifting attract camera) or `storm` (WebGL, rain days: the clock jumps to the
+next lightning strike and the shot is taken at its peak, 30% into the run).
 
 Output files are named `<day>_<w>x<h>_<point>_<gl|gl-ldr|2d>.png`, so the two
 renderers can be compared moment by moment: everything collidable must be in

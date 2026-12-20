@@ -95,7 +95,7 @@ vec3 ring(vec2 p, float collapse, float seed, float R, float px) {
   p /= s;
   float live = (1.0 - u) * (1.0 - u);
   // The rim flares as it lets go; the film and the marks inside it are gone at once.
-  float flare = u > 0.0 ? 1.0 + 1.3 * exp(-u * 6.0) : 1.0;
+  float flare = u > 0.0 ? 1.0 + 0.8 * exp(-u * 6.0) : 1.0;
   float calm = u > 0.0 ? 0.0 : 1.0;
   float r = length(p);
   float a = atan(p.y, p.x);

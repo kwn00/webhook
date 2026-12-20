@@ -325,10 +325,12 @@ void main() {
   } else {
     scene = textureLod(uScene, uv, 0.0).rgb;
   }
-  // A pixel that is hot itself takes less of the bloom: glowing panels keep their hue instead of whitening under their own halo.
+  // A pixel that is bright itself takes less of the bloom: glowing panels keep their hue instead of whitening under
+  // their own halo, and a large soft glow (a ring burst over a bright sky) stays a glow instead of filling in to a
+  // white ball. A thin line loses nothing that shows: its halo lies beside it, where the scene is dark.
   float self = max(scene.r, max(scene.g, scene.b)) * uTone.x;
 #ifdef HDR
-  float keep = 1.0 - 0.55 * smoothstep(1.0, 2.5, self);
+  float keep = 1.0 - 0.74 * smoothstep(0.85, 2.1, self);
 #else
   float keep = 1.0 - 0.8 * smoothstep(0.75, 0.98, self);
 #endif

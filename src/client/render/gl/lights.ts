@@ -50,8 +50,8 @@ import type { Rgb } from "./theme";
 import type { View } from "./view";
 
 export const MAX_LIGHTS = 256;
-/** Light added to the whole scene at full lightning (about 1.5x the ambient on top of it: lit surfaces flash to roughly 2.5x without their light parts clipping). */
-const LIGHTNING_GAIN = 0.55;
+/** Light added to the whole scene at full lightning (about 1.1x the ambient on top of it: lit surfaces flash to roughly 2x without their light parts clipping). */
+const LIGHTNING_GAIN = 0.4;
 /** Floats per light: centre x, y, half width, half height, r, g, b (premultiplied by intensity), radius. */
 const STRIDE = 8;
 

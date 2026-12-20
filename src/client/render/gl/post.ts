@@ -127,7 +127,7 @@ export interface PostParams {
   reflectionRipple: number;
   /** Brightening on the crest of a shockwave ring, per screen height of displacement. */
   waveRim: number;
-  /** Exposure lift at full lightning (0.2 = +20%). */
+  /** Exposure lift at full lightning (0.1 = +10%): small, because the sky, the light buffer, the skyline and the rain all flash too. */
   lightningExposure: number;
   /** Lightning level 0..1 to add to the environment's (testing and tuning; leave at 0). */
   lightning: number;
@@ -139,12 +139,12 @@ function defaultParams(): PostParams {
     bloomThreshold: 1,
     bloomThresholdLdr: 0.7,
     bloomBoostLdr: 4.5,
-    bloomKnee: 0.5,
+    bloomKnee: 0.7,
     bloomIntensity: 6.5,
     bloomTight: 0.5,
     bloomSpread: 1,
     bloomKaris: 0,
-    bloomFlood: 1.6,
+    bloomFlood: 2.3,
     streak: 0.5,
     streakThreshold: 0.9,
     streakRange: 2.2,
@@ -167,7 +167,7 @@ function defaultParams(): PostParams {
     reflectionDepth: 260,
     reflectionRipple: 3,
     waveRim: 9,
-    lightningExposure: 0.22,
+    lightningExposure: 0.1,
     lightning: 0,
   };
 }
@@ -282,8 +282,12 @@ export class Shockwaves {
   }
 }
 
+/** Camera zoom at which the bloom lobes have their nominal CSS-px sizes (a 720p desktop), and how far they follow the zoom. */
+const LENS_ZOOM = 0.9;
+const LENS_MIN = 0.6;
+const LENS_MAX = 1.25;
 /** Brightness of the light buffer's lightning term at full strength (lights-link.ts colour x the gain in lights.ts). */
-const LIGHTNING_LUMA = 0.4;
+const LIGHTNING_LUMA = 0.29;
 /** RGBA8 fallback: the whole usable range above the threshold is ~0.3 wide, so the knee has to be short. */
 const LDR_KNEE = 0.08;
 /** The danger red at the strength the fall pulse pulls it in from the edges. */
@@ -536,7 +540,8 @@ export class Post {
    * Share of every bloom level and its flood compression, from the size of
    * its texels in CSS px: a tight lobe around 4 px, a haze lobe from ~16 px
    * up. Each lobe is normalized on its own, so the split between glow and
-   * haze does not depend on how many levels fall into either.
+   * haze does not depend on how many levels fall into either. `dpr` is device
+   * px per reference px: the pixel ratio times the lens scale (see `render`).
    */
   private profile(dpr: number): void {
     const p = this.params;
@@ -587,7 +592,10 @@ export class Post {
     const high = this.quality === "high";
     const n = this.levels;
     const dpr = Math.max(0.05, view.dpr);
-    this.profile(dpr);
+    // The halo is sized against the world, not the glass: on a phone the camera is zoomed out to about half the
+    // desktop scale, and a glow measured in CSS px alone would look twice as fat on every roof line there.
+    const lens = Math.min(LENS_MAX, Math.max(LENS_MIN, view.zoom / LENS_ZOOM));
+    this.profile(dpr * lens);
 
     // Lightning: whatever lit the whole scene this frame also opens the lens.
     const bolt = Math.min(1, Math.max(this.link.lightning, this.link.globalLuma / LIGHTNING_LUMA));

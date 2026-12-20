@@ -300,7 +300,9 @@ export class Particles implements Layer, ParticleSink {
       case "ring": {
         const sp = Math.sqrt(this.pvx * this.pvx + this.pvy * this.pvy);
         const heading = sp > 1 ? Math.atan2(this.pvy, this.pvx) : 0;
-        this.fan(SPARK, 28, x, y, 0, TAU, 320, 900, 0.5, 2.4, acc, white, 4.4, 50);
+        // Gains are kept moderate on purpose: thirty-odd hot things inside one hoop add up in the bloom, and over a
+        // bright sky their sum filled the hoop in to a white ball that hid the runner.
+        this.fan(SPARK, 20, x, y, 0, TAU, 320, 900, 0.5, 2.4, acc, white, 3.2, 50);
         this.fan(EMBER, 12, x, y, 0, TAU, 40, 220, 0.9, 5, acc, this.cAccentHot, 2.2, 70);
         // Radial streaks start on the hoop and fly outward.
         const n = Math.max(6, Math.round(22 * this.density));
@@ -309,17 +311,19 @@ export class Particles implements Layer, ParticleSink {
           const cs = Math.cos(a);
           const sn = Math.sin(a);
           const v = 520 + Math.random() * 700;
-          this.pool.spawn(STREAK, x + cs * 62, y + sn * 62, cs * v, sn * v, 0.26 + Math.random() * 0.16, 60 + Math.random() * 80, k % 3 === 0 ? white : acc, 2.4);
+          this.pool.spawn(STREAK, x + cs * 66, y + sn * 66, cs * v, sn * v, 0.26 + Math.random() * 0.16, 60 + Math.random() * 80, k % 3 === 0 ? white : acc, 1.7);
         }
         // The boost itself: streaks thrown ahead of the runner.
-        this.fan(STREAK, 8, x, y, heading, 0.5, 900, 1700, 0.3, 110, acc, white, 2, 40);
-        this.ring(x, y, 58, 180, 0.46, acc, 3.2, 5);
-        this.ring(x, y, 40, 116, 0.3, white, 2.2, 2.2);
-        this.flash(x, y, 130, 0.2, acc, 1.1);
-        this.flash(x, y, 300, 0.26, acc, 1.2, 0.07, 0);
-        this.flare(x, y, 440, 2.6, 0.42, acc);
+        this.fan(STREAK, 8, x, y, heading, 0.5, 900, 1700, 0.3, 110, acc, white, 1.6, 40);
+        this.ring(x, y, 58, 180, 0.46, acc, 2.3, 4);
+        this.ring(x, y, 40, 116, 0.3, white, 1.5, 2);
+        // The burst is rings and streaks, hollow in the middle: the runner flies through its centre and must stay
+        // visible there. Only a small, short pop of light on the spot.
+        this.flash(x, y, 92, 0.15, acc, 0.55);
+        this.flash(x, y, 300, 0.26, acc, 0.6, 0.07, 0);
+        this.flare(x, y, 440, 2.2, 0.42, acc);
         post.shockwave(x, y, 290, 18, 0.5);
-        post.flash(th.accent, 0.08 + 0.06 * p);
+        post.flash(th.accent, 0.05 + 0.04 * p);
         post.kick(0.002 + 0.003 * p);
         break;
       }
@@ -328,21 +332,22 @@ export class Particles implements Layer, ParticleSink {
         const cp = this.level && ev.index >= 0 && ev.index < this.level.checkpoints.length ? this.level.checkpoints[ev.index] : null;
         const roof = cp ? cp.spawnY + R + 1 : y + 200;
         // Motes and streaks climb the beam; a sheet of light crosses the roof.
-        const n = Math.round(44 * this.density);
+        // (Moderate gains: everything here stacks inside a beam 60 units wide, and the gate's tag must stay readable.)
+        const n = Math.round(36 * this.density);
         for (let k = 0; k < n; k++) {
           const py = roof - Math.random() * 520;
-          this.pool.spawn(EMBER, x + (Math.random() - 0.5) * 70, py, (Math.random() - 0.5) * 90, -120 - Math.random() * 380, 0.8 + Math.random() * 0.9, 4 + Math.random() * 3, k % 3 === 0 ? prim : acc, 2.4);
+          this.pool.spawn(EMBER, x + (Math.random() - 0.5) * 90, py, (Math.random() - 0.5) * 90, -120 - Math.random() * 380, 0.8 + Math.random() * 0.9, 4 + Math.random() * 3, k % 3 === 0 ? prim : acc, 1.9);
         }
-        const s = Math.round(14 * this.density);
+        const s = Math.round(12 * this.density);
         for (let k = 0; k < s; k++) {
-          this.pool.spawn(STREAK, x + (Math.random() - 0.5) * 60, roof - Math.random() * 300, 0, -700 - Math.random() * 800, 0.3 + Math.random() * 0.2, 70 + Math.random() * 90, k % 2 === 0 ? acc : white, 2.2);
+          this.pool.spawn(STREAK, x + (Math.random() - 0.5) * 70, roof - Math.random() * 300, 0, -700 - Math.random() * 800, 0.3 + Math.random() * 0.2, 70 + Math.random() * 90, k % 2 === 0 ? acc : white, 1.5);
         }
         this.ring(x, roof, 20, 320, 0.6, acc, 1.5, 5, 0.22);
         this.ring(x, y, 12, 90, 0.34, white, 2, 2.4);
-        this.flash(x, y, 480, 0.34, acc, 1.1, 0.07, UP);
-        this.flash(x, roof, 110, 0.3, acc, 0.9, 0.35, 0);
-        this.flare(x, y, 480, 1.4, 0.5, acc);
-        post.flash(th.accent, 0.16);
+        this.flash(x, y, 480, 0.34, acc, 0.5, 0.07, UP);
+        this.flash(x, roof, 110, 0.3, acc, 0.6, 0.35, 0);
+        this.flare(x, y, 480, 1.2, 0.5, acc);
+        post.flash(th.accent, 0.12);
         break;
       }
 

@@ -48,8 +48,8 @@ const ROOF_DEPTH = 0.16;
 /** Parallax factor of the back-building plane, and the camera height at which its units match the world's. */
 const BACK_F = 0.86;
 const BACK_REF_Y = 1000;
-/** Back buildings sink this far into the fog colour. */
-const BACK_FADE = 0.66;
+/** Back buildings sink this far into the air colour: clearly lighter and flatter than the play plane in front of them. */
+const BACK_FADE = 0.74;
 /** Aviation / obstruction lights: orange-red, clearly not the street's danger red. */
 const AVIATION = 0xff5a2e;
 /** Upper part of the ledge zone drawn at full brightness. */
@@ -227,8 +227,9 @@ export class Buildings implements Layer {
     this.cSkyHi[2] = (hiSky & 255) / 255;
     set(this.cSkyLo, th.skyHaze, 1.25, false);
     set(this.cHaze, th.haze, 0.42, false);
-    // The back row fades into a darkened air colour, so it stays a quiet mid-tone behind the play plane.
-    const bf = mixHex(th.fog.hex, th.building.hex, 0.34);
+    // The back row fades into the air colour (barely darkened): a quiet, hazy mid-tone, one step lighter than the
+    // facades in front of it and one step darker than the skyline behind it.
+    const bf = mixHex(th.fog.hex, th.building.hex, 0.16);
     this.cBackFog[0] = ((bf >> 16) & 255) / 255;
     this.cBackFog[1] = ((bf >> 8) & 255) / 255;
     this.cBackFog[2] = (bf & 255) / 255;
@@ -535,7 +536,7 @@ export class Buildings implements Layer {
     for (let i = 0; i < this.count; i++) {
       const o = i * 4;
       if (r[o] > v.x1 + 120 || r[o] + r[o + 2] < v.x0 - 120) continue;
-      f.lights.box(r[o] + r[o + 2] * 0.5, r[o + 1], r[o + 2] * 0.5, 0, 120, th.primary, 0.5);
+      f.lights.box(r[o] + r[o + 2] * 0.5, r[o + 1], r[o + 2] * 0.5, 0, 110, th.primary, 0.38);
     }
     const fl = this.flick;
     const sg = this.signs;
@@ -617,7 +618,7 @@ export class Buildings implements Layer {
       i1 = i;
     }
     if (i0 < 0) return;
-    if (!this.facadeUniforms(f, view, BACK_FADE, 0.3, this.cBackFog)) return;
+    if (!this.facadeUniforms(f, view, BACK_FADE, 0.24, this.cBackFog)) return;
     fm.drawInstanced(i1 - i0 + 1, i0);
     if (this.low) return;
     const first = this.backWin[i0];
@@ -686,13 +687,13 @@ export class Buildings implements Layer {
       const ye = y + LEDGE_GRAB;
       // Soft halos: along the roof, and bleeding into the wall along the zone.
       b.mode(1, 1, 0);
-      b.glowLine(x, y, x1, y, 38, c, 0.42);
+      b.glowLine(x, y, x1, y, 34, c, 0.36);
       b.quad(x, y, x + 20, y, x + 20, ye, x, ye, c, 0.3, c, 0, c, 0, c, 0);
       b.quad(x1, y, x1 - 20, y, x1 - 20, ye, x1, ye, c, 0.3, c, 0, c, 0, c, 0);
       b.glowLine(x, y, x, yb, 22, c, 0.3);
       b.glowLine(x1, y, x1, yb, 22, c, 0.3);
-      // Hot cores.
-      b.mode(3, 1, 0);
+      // Hot cores: bright enough to bloom, cool enough to keep the primary's hue (the runner is the hottest thing on screen).
+      b.mode(2.6, 1, 0);
       b.line(x, y, x1, y, core, c, 1);
       b.line(x, y, x, yb, core, c, 1);
       b.line(x1, y, x1, yb, core, c, 1);

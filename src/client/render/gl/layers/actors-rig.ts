@@ -1,7 +1,8 @@
 /**
- * The courier's rig: a side-view runner about 46 world units tall, animated
- * procedurally from position, velocity and rope state. The player and every
- * ghost own one `Rig`.
+ * The courier's rig: a side-view runner about 46 world units tall at scale 1,
+ * animated procedurally from position, velocity and rope state. The player and
+ * every ghost own one `Rig`; each has its own visual `scale` (the hero is drawn
+ * larger than life so it reads at phone zoom, ghosts a little smaller).
  *
  * How it works
  *   - Nine pose generators (idle, run, skid, swing, zip, air, tuck, land, win)
@@ -17,6 +18,9 @@
  *   - Feet: on a roof the hip is placed so the lower foot's sole sits at
  *     y + PLAYER_RADIUS, the bottom of the collision circle. The circle centre
  *     is the core of the body.
+ *   - Scale: the finished pose is scaled about the collision centre in the air
+ *     and about the soles on a roof, so the feet stay on the surface and the
+ *     rope hand (which the rope is drawn from) stays on the rope.
  *
  * Local space is "facing right": x forward, y down, origin at the collision
  * centre. `J` holds the world-space joints after `step`; drawing only reads it.
@@ -176,6 +180,10 @@ export interface RigSkin {
   trimAlpha: number;
   /** Thinnest line worth drawing, in world units (about one CSS px). */
   hair: number;
+  /** 0..1 strength of the hot core on the chest. */
+  core: number;
+  /** Width multiplier of the scarf (1 = as designed). */
+  scarf: number;
 }
 
 export class Rig {
@@ -223,16 +231,19 @@ export class Rig {
   private ledge = false;
   private look = 0;
   private readonly seed: number;
+  /** Visual size relative to the 46-unit design (1 = as designed). Collision is not affected. */
+  readonly scale: number;
   // Two-bone IK result.
   private ikMX = 0;
   private ikMY = 0;
   private ikEX = 0;
   private ikEY = 0;
 
-  constructor(scarfNodes: number, scarfSeg: number, seed: number) {
-    this.scarf = new Scarf(scarfNodes, scarfSeg);
-    this.tail = new Scarf(Math.max(3, Math.round(scarfNodes * 0.55)), scarfSeg);
+  constructor(scarfNodes: number, scarfSeg: number, seed: number, scale = 1) {
+    this.scarf = new Scarf(scarfNodes, scarfSeg * scale);
+    this.tail = new Scarf(Math.max(3, Math.round(scarfNodes * 0.55)), scarfSeg * scale);
     this.seed = seed;
+    this.scale = scale;
   }
 
   /** Forget all motion: the next `step` starts from a clean idle pose (level load, respawn, a ghost reappearing). */
@@ -544,7 +555,7 @@ export class Rig {
     let lookTarget = 0;
     if (hasLook && w[W_IDLE] > 0.3) {
       const dx = (lookX - x) * side;
-      const dy = lookY - (y - 28);
+      const dy = lookY - (y - 28 * this.scale);
       lookTarget = clamp(Math.atan2(dy, Math.max(30, dx)), -0.75, 0.5) * w[W_IDLE];
     }
     this.look += (lookTarget - this.look) * ease(dt, 7);
@@ -556,8 +567,9 @@ export class Rig {
     st -= 0.3 * this.landPow * Math.exp(-this.landT * 8) * Math.cos(this.landT * 14) * (this.landT < 0.6 ? 1 : 0);
     st += 0.24 * Math.exp(-this.yankT * 9);
     this.stretch += (st - this.stretch) * ease(dt, 34);
-    const sy = this.stretch;
-    const sx = (1 + (1 - sy) * 0.6) * this.face;
+    const k = this.scale;
+    const sy = this.stretch * k;
+    const sx = (1 + (1 - this.stretch) * 0.6) * this.face * k;
     const pivot = g * R;
 
     // ---- local joints
@@ -608,7 +620,7 @@ export class Rig {
       // The hook in local space: undo translate, rotate, mirror and stretch.
       const wx = hookX - x;
       const wy = hookY - y;
-      const lx = (wx * cs + wy * sn) / (Math.abs(sx) > 0.3 ? sx : 0.3 * side);
+      const lx = (wx * cs + wy * sn) / (Math.abs(sx) > 0.3 * k ? sx : 0.3 * k * side);
       const ly = pivot + (-wx * sn + wy * cs - pivot) / sy;
       let dx = lx - shx;
       let dy = ly - shy;
@@ -637,7 +649,7 @@ export class Rig {
     this.leg(HPB, hipX - 1, hipY, pose[P_FBX], pose[P_FBY], footY, pose[P_POINT], g);
 
     // ---- local -> world (a roll on a roof is a small hop, so the head clears the surface)
-    const hop = grounded && this.flipLeft > 0 ? Math.sin((1 - this.flipLeft / TAU) * Math.PI) * 10 : 0;
+    const hop = grounded && this.flipLeft > 0 ? Math.sin((1 - this.flipLeft / TAU) * Math.PI) * 10 * k : 0;
     const J = this.J;
     for (let i = 0; i < JOINT_FLOATS; i += 2) {
       const lx = L[i] * sx;
@@ -724,38 +736,39 @@ export class Rig {
 
   /**
    * The body silhouette from a joint array (`J` of a rig, or an afterimage
-   * snapshot at float offset `o`): 27 quads. `grow` fattens every part (the
-   * outline pass); the caller sets the batch mode.
+   * snapshot at float offset `o`): 27 quads. `k` is the rig's scale (limb
+   * widths follow it); `grow` fattens every part by that many world units
+   * (the outline pass); the caller sets the batch mode.
    */
-  static shapes(b: SpriteBatch, J: Float32Array, o: number, grow: number, cBack: number, cBody: number, cPanel: number, alpha: number): void {
+  static shapes(b: SpriteBatch, J: Float32Array, o: number, k: number, grow: number, cBack: number, cBody: number, cPanel: number, alpha: number): void {
     const g2 = grow * 2;
     // Far arm and leg.
-    Rig.limb(b, J, o + SHB * 2, o + ELB * 2, o + HAB * 2, W_UARM, W_FARM, 2.6, g2, cBack, alpha);
-    b.circle(J[o + HAB * 2], J[o + HAB * 2 + 1], R_HAND + grow, cBack, alpha);
-    Rig.limb(b, J, o + HPB * 2, o + KNB * 2, o + ANB * 2, W_THIGH, W_SHIN, 3, g2, cBack, alpha);
-    b.line(J[o + ANB * 2], J[o + ANB * 2 + 1], J[o + TOB * 2], J[o + TOB * 2 + 1], W_FOOT + g2, cBack, alpha);
+    Rig.limb(b, J, o + SHB * 2, o + ELB * 2, o + HAB * 2, W_UARM * k, W_FARM * k, 2.6 * k, g2, cBack, alpha);
+    b.circle(J[o + HAB * 2], J[o + HAB * 2 + 1], R_HAND * k + grow, cBack, alpha);
+    Rig.limb(b, J, o + HPB * 2, o + KNB * 2, o + ANB * 2, W_THIGH * k, W_SHIN * k, 3 * k, g2, cBack, alpha);
+    b.line(J[o + ANB * 2], J[o + ANB * 2 + 1], J[o + TOB * 2], J[o + TOB * 2 + 1], W_FOOT * k + g2, cBack, alpha);
     // Helmet crest and pack.
     b.ribbonBegin();
-    b.ribbonPoint(J[o + FNA * 2], J[o + FNA * 2 + 1], 3.4 + g2, cBody, alpha);
-    b.ribbonPoint(J[o + FNB * 2], J[o + FNB * 2 + 1], 0.7 + g2, cBody, alpha);
+    b.ribbonPoint(J[o + FNA * 2], J[o + FNA * 2 + 1], 3.4 * k + g2, cBody, alpha);
+    b.ribbonPoint(J[o + FNB * 2], J[o + FNB * 2 + 1], 0.7 * k + g2, cBody, alpha);
     b.ribbonEnd();
-    b.line(J[o + PKA * 2], J[o + PKA * 2 + 1], J[o + PKB * 2], J[o + PKB * 2 + 1], 5.6 + g2, cPanel, alpha);
+    b.line(J[o + PKA * 2], J[o + PKA * 2 + 1], J[o + PKB * 2], J[o + PKB * 2 + 1], 5.6 * k + g2, cPanel, alpha);
     // Torso: hip -> chest -> neck, round at the hip.
     b.ribbonBegin();
-    b.ribbonPoint(J[o + HIP * 2], J[o + HIP * 2 + 1], 7.8 + g2, cBody, alpha);
-    b.ribbonPoint(J[o + CHEST * 2], J[o + CHEST * 2 + 1], 10.6 + g2, cBody, alpha);
-    b.ribbonPoint(J[o + NECK * 2], J[o + NECK * 2 + 1], 7 + g2, cBody, alpha);
+    b.ribbonPoint(J[o + HIP * 2], J[o + HIP * 2 + 1], 7.8 * k + g2, cBody, alpha);
+    b.ribbonPoint(J[o + CHEST * 2], J[o + CHEST * 2 + 1], 10.6 * k + g2, cBody, alpha);
+    b.ribbonPoint(J[o + NECK * 2], J[o + NECK * 2 + 1], 7 * k + g2, cBody, alpha);
     b.ribbonEnd();
-    b.circle(J[o + HIP * 2], J[o + HIP * 2 + 1], 4 + grow, cBody, alpha);
-    b.line(J[o + NECK * 2], J[o + NECK * 2 + 1], J[o + HEAD * 2], J[o + HEAD * 2 + 1], 3.4 + g2, cBody, alpha);
-    b.circle(J[o + HEAD * 2], J[o + HEAD * 2 + 1], HEAD_R + grow, cBody, alpha);
-    if (cPanel !== cBody) b.circle(J[o + HLM * 2], J[o + HLM * 2 + 1], HEAD_R - 1.5, cPanel, alpha);
+    b.circle(J[o + HIP * 2], J[o + HIP * 2 + 1], 4 * k + grow, cBody, alpha);
+    b.line(J[o + NECK * 2], J[o + NECK * 2 + 1], J[o + HEAD * 2], J[o + HEAD * 2 + 1], 3.4 * k + g2, cBody, alpha);
+    b.circle(J[o + HEAD * 2], J[o + HEAD * 2 + 1], HEAD_R * k + grow, cBody, alpha);
+    if (cPanel !== cBody) b.circle(J[o + HLM * 2], J[o + HLM * 2 + 1], (HEAD_R - 1.5) * k, cPanel, alpha);
     // Near leg and arm.
-    Rig.limb(b, J, o + HPF * 2, o + KNF * 2, o + ANF * 2, W_THIGH, W_SHIN, 3, g2, cBody, alpha);
-    b.line(J[o + ANF * 2], J[o + ANF * 2 + 1], J[o + TOF * 2], J[o + TOF * 2 + 1], W_FOOT + g2, cBody, alpha);
-    b.circle(J[o + SHO * 2], J[o + SHO * 2 + 1], W_UARM * 0.5 + grow, cBody, alpha);
-    Rig.limb(b, J, o + SHO * 2, o + ELF * 2, o + HAF * 2, W_UARM, W_FARM, 2.6, g2, cBody, alpha);
-    b.circle(J[o + HAF * 2], J[o + HAF * 2 + 1], R_HAND + grow, cBody, alpha);
+    Rig.limb(b, J, o + HPF * 2, o + KNF * 2, o + ANF * 2, W_THIGH * k, W_SHIN * k, 3 * k, g2, cBody, alpha);
+    b.line(J[o + ANF * 2], J[o + ANF * 2 + 1], J[o + TOF * 2], J[o + TOF * 2 + 1], W_FOOT * k + g2, cBody, alpha);
+    b.circle(J[o + SHO * 2], J[o + SHO * 2 + 1], W_UARM * k * 0.5 + grow, cBody, alpha);
+    Rig.limb(b, J, o + SHO * 2, o + ELF * 2, o + HAF * 2, W_UARM * k, W_FARM * k, 2.6 * k, g2, cBody, alpha);
+    b.circle(J[o + HAF * 2], J[o + HAF * 2 + 1], R_HAND * k + grow, cBody, alpha);
   }
 
   /** A tapered two-bone limb: wide at the root, `w2` at the end, a round middle joint. 3 quads. */
@@ -775,17 +788,17 @@ export class Rig {
    * A light version of the silhouette for afterimages: every limb is one
    * ribbon, so nothing overlaps at the joints when drawn additively. 13 quads.
    */
-  static wisp(b: SpriteBatch, J: Float32Array, o: number, rgb: number, alpha: number): void {
-    Rig.chain(b, J, o + SHB * 2, o + ELB * 2, o + HAB * 2, W_UARM, 2.4, rgb, alpha);
-    Rig.chain(b, J, o + HPB * 2, o + KNB * 2, o + ANB * 2, W_THIGH, 2.8, rgb, alpha);
+  static wisp(b: SpriteBatch, J: Float32Array, o: number, k: number, rgb: number, alpha: number): void {
+    Rig.chain(b, J, o + SHB * 2, o + ELB * 2, o + HAB * 2, W_UARM * k, 2.4 * k, rgb, alpha);
+    Rig.chain(b, J, o + HPB * 2, o + KNB * 2, o + ANB * 2, W_THIGH * k, 2.8 * k, rgb, alpha);
     b.ribbonBegin();
-    b.ribbonPoint(J[o + HIP * 2], J[o + HIP * 2 + 1], 7.8, rgb, alpha);
-    b.ribbonPoint(J[o + CHEST * 2], J[o + CHEST * 2 + 1], 10.6, rgb, alpha);
-    b.ribbonPoint(J[o + NECK * 2], J[o + NECK * 2 + 1], 7, rgb, alpha);
+    b.ribbonPoint(J[o + HIP * 2], J[o + HIP * 2 + 1], 7.8 * k, rgb, alpha);
+    b.ribbonPoint(J[o + CHEST * 2], J[o + CHEST * 2 + 1], 10.6 * k, rgb, alpha);
+    b.ribbonPoint(J[o + NECK * 2], J[o + NECK * 2 + 1], 7 * k, rgb, alpha);
     b.ribbonEnd();
-    b.circle(J[o + HEAD * 2], J[o + HEAD * 2 + 1], HEAD_R, rgb, alpha);
-    Rig.chain(b, J, o + HPF * 2, o + KNF * 2, o + ANF * 2, W_THIGH, 2.8, rgb, alpha);
-    Rig.chain(b, J, o + SHO * 2, o + ELF * 2, o + HAF * 2, W_UARM, 2.4, rgb, alpha);
+    b.circle(J[o + HEAD * 2], J[o + HEAD * 2 + 1], HEAD_R * k, rgb, alpha);
+    Rig.chain(b, J, o + HPF * 2, o + KNF * 2, o + ANF * 2, W_THIGH * k, 2.8 * k, rgb, alpha);
+    Rig.chain(b, J, o + SHO * 2, o + ELF * 2, o + HAF * 2, W_UARM * k, 2.4 * k, rgb, alpha);
   }
 
   private static chain(b: SpriteBatch, J: Float32Array, a: number, m: number, e: number, w0: number, w1: number, rgb: number, alpha: number): void {
@@ -796,13 +809,13 @@ export class Rig {
     b.ribbonEnd();
   }
 
-  /** Neon on the suit: visor, forearm and shin strips, soles, pack core, strap, crest edge. 9 quads. */
-  static trims(b: SpriteBatch, J: Float32Array, o: number, s: RigSkin, side: number, alpha: number, glove: number): void {
-    const hair = Math.max(0.7, s.hair * 0.9);
+  /** Neon on the suit: visor, chest core, forearm and shin strips, soles, pack core, strap, crest edge. 10 quads. */
+  static trims(b: SpriteBatch, J: Float32Array, o: number, k: number, s: RigSkin, side: number, alpha: number, glove: number): void {
+    const hair = Math.max(0.7 * k, s.hair * 0.9);
     const c = s.trim;
     b.mode(s.trimGain, s.additive, 0);
     // Far sole, dimmer.
-    Rig.sole(b, J, o + ANB * 2, o + TOB * 2, side, hair, c, alpha * 0.5);
+    Rig.sole(b, J, o + ANB * 2, o + TOB * 2, side * k, hair, c, alpha * 0.5);
     // Strap across the chest, pack core, crest edge.
     b.line(J[o + SHO * 2], J[o + SHO * 2 + 1], J[o + PKA * 2], J[o + PKA * 2 + 1], hair, c, alpha * 0.8);
     Rig.strip(b, J, o + PKA * 2, o + PKB * 2, 0.22, 0.78, hair * 1.5, c, alpha);
@@ -810,11 +823,12 @@ export class Rig {
     // Near side: shin and forearm strips, sole.
     Rig.strip(b, J, o + KNF * 2, o + ANF * 2, 0.3, 0.9, hair, c, alpha);
     Rig.strip(b, J, o + ELF * 2, o + HAF * 2, 0.25, 0.85, hair, c, alpha);
-    Rig.sole(b, J, o + ANF * 2, o + TOF * 2, side, hair, c, alpha);
-    if (glove > 0.01) b.circle(J[o + HAF * 2], J[o + HAF * 2 + 1], R_HAND + 0.3, c, alpha * glove);
-    // Visor: the hottest thing on the body.
+    Rig.sole(b, J, o + ANF * 2, o + TOF * 2, side * k, hair, c, alpha);
+    if (glove > 0.01) b.circle(J[o + HAF * 2], J[o + HAF * 2 + 1], R_HAND * k + 0.3, c, alpha * glove);
+    // Visor and the core on the chest: the hottest things on the body.
     b.mode(s.visorGain, s.additive, 0);
-    b.line(J[o + VSA * 2], J[o + VSA * 2 + 1], J[o + VSB * 2], J[o + VSB * 2 + 1], Math.max(2.8, s.hair * 2.1), s.visor, alpha);
+    b.line(J[o + VSA * 2], J[o + VSA * 2 + 1], J[o + VSB * 2], J[o + VSB * 2 + 1], Math.max(2.8 * k, s.hair * 2.1), s.visor, alpha);
+    b.circle(J[o + CHEST * 2], J[o + CHEST * 2 + 1], Math.max(1.7 * k, s.hair * 1.15), s.visor, alpha * s.core);
   }
 
   /** A light strip along part of a bone (from u0 to u1 of its length). */
@@ -826,7 +840,7 @@ export class Rig {
     b.line(ax + dx * u0, ay + dy * u0, ax + dx * u1, ay + dy * u1, width, rgb, alpha);
   }
 
-  /** The glowing sole under a shoe. */
+  /** The glowing sole under a shoe. `side` = facing times the rig's scale. */
   private static sole(b: SpriteBatch, J: Float32Array, a: number, c: number, side: number, width: number, rgb: number, alpha: number): void {
     const dx = J[c] - J[a];
     const dy = J[c + 1] - J[a + 1];
@@ -845,26 +859,27 @@ export class Rig {
    */
   draw(b: SpriteBatch, s: RigSkin, alpha: number, scarfColors: Uint32Array, scarfGain: number, glove: number): void {
     const J = this.J;
+    const k = this.scale;
     const side = this.face >= 0 ? 1 : -1;
     // Scarf: soft halo, then the cloth itself, behind the body.
-    const sw = Math.max(1, s.hair * 0.9);
+    const sw = Math.max(k, s.hair * 0.9) * s.scarf;
     b.mode(1, 1, 0);
-    this.scarf.draw(b, 15, 7, scarfColors, alpha * 0.34, true, 0.3);
+    this.scarf.draw(b, 15 * sw, 7 * sw, scarfColors, alpha * 0.34, true, 0.3);
     b.mode(scarfGain, s.additive, 0);
     this.tail.draw(b, 3.6 * sw, 1.2 * sw, scarfColors, alpha * 0.9, false, 0.2);
     this.scarf.draw(b, 4.8 * sw, 1.5 * sw, scarfColors, alpha, false, 0.15);
-    b.circle(J[SCF * 2], J[SCF * 2 + 1], 2.5, scarfColors[0], alpha);
+    b.circle(J[SCF * 2], J[SCF * 2 + 1], 2.5 * k, scarfColors[0], alpha);
     if (s.rimAlpha > 0) {
       b.mode(s.rimGain, s.additive, 0);
-      Rig.shapes(b, J, 0, s.rimWidth, s.rim, s.rim, s.rim, alpha * s.rimAlpha);
+      Rig.shapes(b, J, 0, k, s.rimWidth, s.rim, s.rim, s.rim, alpha * s.rimAlpha);
     }
     if (s.fillAlpha > 0) {
       b.mode(s.fillGain, 0, s.lit);
-      Rig.shapes(b, J, 0, 0, s.back, s.body, s.panel, alpha * s.fillAlpha);
+      Rig.shapes(b, J, 0, k, 0, s.back, s.body, s.panel, alpha * s.fillAlpha);
     }
     // The scarf's wrap around the neck, over the suit.
     b.mode(scarfGain, s.additive, 0);
-    b.line(J[SCF * 2], J[SCF * 2 + 1], J[COL * 2], J[COL * 2 + 1], 2.7, scarfColors[0], alpha);
-    Rig.trims(b, J, 0, s, side, alpha * s.trimAlpha, glove);
+    b.line(J[SCF * 2], J[SCF * 2 + 1], J[COL * 2], J[COL * 2 + 1], 2.7 * k, scarfColors[0], alpha);
+    Rig.trims(b, J, 0, k, s, side, alpha * s.trimAlpha, glove);
   }
 }

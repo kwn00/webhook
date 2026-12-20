@@ -26,8 +26,9 @@ layers/       sky, backdrop, buildings, structures, street, props, actors,
               particles, weather, foreground (draw order inside every pass)
 ```
 
-The ten files in `layers/` are small working stubs. Each one shows a part of
-the API (its header comment says which) and is meant to be replaced.
+Every layer in `layers/` is one main file plus helpers (`actors-rig.ts`,
+`buildings-kit.ts`, ...); each main file's header comment says what it draws
+in which pass.
 
 ## A frame
 
@@ -126,6 +127,10 @@ a field; never allocate it per frame.
 - Colours are authored in display space: a sprite drawn with palette colours
   at gain 1 comes out on screen as those colours (the tone curve is the
   identity up to 0.8 and compresses 0.8..1 slightly; grade is neutral).
+- Take colours from the theme, never from `level.palette`: the renderer builds
+  the theme from `dangerSafe(level.palette)` (neon moved clear of the street's
+  red) and `theme.haze` / `skyHaze` / `fog` are the muted *air* colours, not
+  the palette's neon haze (see `theme.ts`).
 - Brightness above 1 is "hot": it feeds bloom (threshold 1.0, soft knee) and
   the tone curve rolls it off to white. Set it with the batch's **gain**, or
   by writing values above 1 in a custom shader.
@@ -134,9 +139,15 @@ a field; never allocate it per frame.
 |---|---|---|
 | ordinary surfaces, text, UI | 1 | never blooms |
 | soft wide glows (`glow`, `glowLine`) | 0.3 - 1.2 | additive; alpha does the rest |
-| neon line / tube | 2.5 - 3.5 | white core, coloured halo from bloom |
-| hot core (player, sparks, drone eye) | 3.5 - 6 | blooms hard, reads as white |
+| neon line / tube | 2.3 - 3.2 | hot core, coloured halo from bloom; roof lines 2.6, long hook spans 2.5 |
+| hot core (runner's visor and core, rope, sparks, drone eye) | 3.2 - 5 | blooms hard, reads as white |
 | distant lights, windows | 1 - 1.6 | must not out-shine the play plane |
+
+  Large or crowded additive effects add up: a soft glow of 0.6 over a bright
+  sky is already at the bloom threshold, and thirty sparks inside one hoop
+  fill it in to a white ball. Keep bursts hollow and their gains moderate
+  (see the ring burst in `layers/particles.ts`), and keep long lines cooler
+  than short ones.
 
   Use the **base** palette colour (`theme.primary`) for hot things: the tone
   curve whitens the core and bloom keeps the hue in the halo. The `*Hot`
@@ -172,7 +183,10 @@ light(f: FrameCtx) {
   the box). A box wider than the view is a horizontal band (street glow).
 - Intensity 1 at the centre adds the light's colour once; with the theme's
   `*Lit` albedos that is roughly 3x the unlit brightness. Typical: drones 1,
-  player 1.3, bursts 2-3 for a fraction of a second.
+  player 0.9, roof lines 0.38, bursts 2-3 for a fraction of a second. Walls
+  stay dark whatever shines on them (the facade shader soft-caps a lit wall at
+  about half brightness): light tints a play-plane solid, it never turns it
+  into a bright slab.
 - Lit sprites: `batch.lit(1)` with `theme.buildingLit` / `buildingTopLit` /
   `decorLit` / `metalLit` / `metalDarkLit`, or `litAlbedo(color, theme.ambient)`
   for your own. Those albedos are the palette colour divided by the ambient,
@@ -447,6 +461,10 @@ NODE_PATH=$(npm root -g) node scripts/render-harness/run.mjs \
 - `--layers sky,backdrop` draws only those layers; `--zoom 3 --at 200,-150`
   is a close-up around the player; `--quality low`; `--ldr` forces the RGBA8
   path; `--post bloomIntensity=0` tunes post parameters.
+- Points beyond fractions and marks: `ready` (idle on the start roof), `title`
+  (the attract camera behind the title screen), `storm` (the peak of a
+  lightning strike on a rain day), `splash`, `zip`. `--warm 12` renders fewer
+  warm-up frames per shot (faster on the software GPU; trails are colder).
 - `--gldebug` checks `gl.getError()` after every pass and fails the run on
   any error; shader compile errors print the numbered source.
 - `--bench` prints JS ms per frame, draw calls, quads, instances, lights and

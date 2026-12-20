@@ -10,8 +10,12 @@
  *   --days 2026-12-19,2026-12-21    days to render (default: two days)
  *   --sizes 1280x720,844x390,390x844
  *   --points ledge,ring,finish+40,0.55,splash   moments: mark names, run fractions,
- *                                   "<mark>+<ticks>", "splash" (fake fall at the lowest point)
- *                                   or "zip" (forced ledge zip after the first ring)
+ *                                   "<mark>+<ticks>", "splash" (fake fall at the lowest point),
+ *                                   "zip" (forced ledge zip after the first ring), "ready" (idle on the
+ *                                   start roof before the first press), "title" (the same under the
+ *                                   title screen's drifting camera) or "storm" (the peak of a lightning
+ *                                   strike on a rain day, at 30% of the run)
+ *   --warm <frames>                 frames rendered before each shot (default 90; fewer = faster, colder fx)
  *   --quality high|low              screenshot quality (default high)
  *   --dpr <n>                       device pixel ratio (default 3 for sizes under 900x500, else 1);
  *                                   the renderer gets what the game gives it: <= 1 on low, <= 2 on high
@@ -88,6 +92,7 @@ const config = {
   zoom: Number(arg("zoom", 1)) || 1,
   atX: atX || 0,
   atY: atY || 0,
+  warm: Math.max(0, Number(arg("warm", 90))),
   post: Object.fromEntries(
     String(arg("post", ""))
       .split(",")
@@ -178,12 +183,16 @@ try {
         const [name, plus] = p.split("+");
         const splash = name === "splash";
         const zip = name === "zip";
-        const ref = splash ? "low" : zip ? "ring" : name;
-        const base = ref in info.marks ? info.marks[ref] : /^[\d.]+$/.test(ref) ? Math.round(Number(ref) * info.ticks) : null;
+        const idle = name === "ready" || name === "title";
+        const storm = name === "storm";
+        const ref = splash ? "low" : zip ? "ring" : storm ? "0.3" : name;
+        const base = idle ? 0 : ref in info.marks ? info.marks[ref] : /^[\d.]+$/.test(ref) ? Math.round(Number(ref) * info.ticks) : null;
         if (base === null) continue;
-        await page.evaluate((t) => window.harness.seek(t), base + Number(plus ?? 0));
+        if (idle) await page.evaluate((title) => window.harness.ready(title), name === "title");
+        else await page.evaluate((t) => window.harness.seek(t), base + Number(plus ?? 0));
         if (splash) await page.evaluate(() => window.harness.splash());
         if (zip) await page.evaluate(() => window.harness.zip());
+        if (storm) await page.evaluate(() => window.harness.storm());
         // A WebGL frame reaches the page only once it is presented: wait for the compositor.
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const file = path.join(out, `${day}_${w}x${h}_${p}_${tagName}.png`);

@@ -106,6 +106,20 @@ Rules for layers:
 `secondary` = drones/signs, `accent` = rings/checkpoints, `haze`, sky top and
 bottom, window colours); `level.weather` is clear, rain, fog or snow.
 
+**The palette is tuned before it is drawn** (`gl/theme.ts`), so that a frame
+is never one colour and never the colour of the street:
+- `dangerSafe(palette)` (applied by the renderer) moves neon colours that sit
+  within 18 degrees of hue of the danger red just clear of it: crimson's
+  primary becomes hot pink, sunset's secondary magenta. Saturation and
+  brightness are kept.
+- `theme.haze` (and everything derived from it: `skyHaze`, `fog`, the sky's
+  horizon glow, the fog between skylines, the back row) is *air*, not neon:
+  the palette's haze at about 60% of its saturation and 76% of its value,
+  turned out of the red and away from the primary (and, where there is room,
+  the secondary) hue. The six days end up with six different airs: synth
+  purple, toxic teal, sunset orchid, ice steel blue, crimson ember brown,
+  violet indigo. Fog days drain a third more colour ("milky"); snow keeps it.
+
 **Readability contract** (never break):
 - Collision solids are the darkest, crispest shapes on the play plane. Roof
   edges (the top face of buildings/towers, plus the top 140 units of their
@@ -115,8 +129,19 @@ bottom, window colours); `level.weather` is clear, rain, fog or snow.
 - Drones (anchors) are `secondary` and unmistakable; in hook range they pulse.
 - Boost rings and checkpoints are `accent`.
 - The street is deadly: one fixed danger red (`#ff2448`) every day; nothing
-  else on screen uses that red.
-- The player is the hottest, most saturated moving thing on screen.
+  else on screen uses that red (see `dangerSafe` above). Fog thins out over
+  the street and the ground haze takes the beam's colour, so the red stays red
+  on pale days too.
+- The player is the hottest moving thing on screen and the first thing the eye
+  finds, on a phone too (see "The courier"). Roof lines and hook strips are
+  bright but cooler (gain about 2.5) than the runner's visor, core and rope.
+- Hook undersides are thin bright strips. A long span (monorail, crane jib)
+  has a dark girder, a narrow halo and a cooler core: a line of light, never a
+  slab that floods the bloom.
+- Value hierarchy: play-plane walls are the darkest, crispest shapes (a wall
+  lit by neon is soft-capped at about half brightness); the back row behind
+  them sinks 74% into the air colour (lighter, flatter); the skylines behind
+  that are lighter still.
 - Background layers have lower contrast and saturation with distance
   (atmospheric perspective) and never out-shine play-plane highlights. Decor
   that does not collide (rooftop clutter, back buildings, foreground) must be
@@ -144,13 +169,24 @@ rain splashes on rooftops, snow drifts, fog banks roll.
 neon trim, glowing visor, a long luminous scarf that streams behind — fully
 procedurally animated: idle, run and slide on roofs, swing (arm on the rope,
 legs trailing by angular velocity), ledge zip, airborne tuck/flip, land squash,
-fall dissolve, respawn beam-in. About 46 world units tall with the feet at the
-collision circle's bottom. Ghosts are holographic copies in their own colour.
+fall dissolve, respawn beam-in. The rig is designed 46 world units tall and
+drawn at 1.32x (about 61 units: ~55 CSS px on a 720p desktop, ~30 on a phone),
+scaled about the soles on a roof and about the collision centre in the air, so
+feet stay on the surface and the rope hand on the rope; collision is untouched.
+It is built to separate from any background: a soft dark pocket behind it, a
+two-lobe primary halo, a white-leaning hot outline never thinner than ~1.5 CSS
+px, then visor, chest core and scarf (primary to secondary) as the hottest
+accents. Ghosts are holographic copies at 1.1x in their own colour; their name
+tags and bodies fade out where they would cover the runner.
 
 **Feedback**: hook attach = sparks + pulse + rope snap wave; ring = shockwave
 distortion + radial streaks; checkpoint = gate flash; fall = red glitch;
 finish = fireworks/confetti; landing = dust + light ripple; high speed =
-afterimages. All driven by `FxEvent`s and player state.
+afterimages. All driven by `FxEvent`s and player state. Bursts are hollow
+(rings, streaks) with moderate gains: the runner flies through their centre
+and must stay visible there. Lightning is told by the sky (lit cloud deck,
+bolt) with lit surfaces, skyline and rain answering quietly: exposure +10%,
+scene light about x2, no full-screen flash.
 
 ## Quality tiers and budgets
 
@@ -166,10 +202,19 @@ afterimages. All driven by `FxEvent`s and player state.
 
 Targets: <= ~60 draw calls and <= ~1.5 ms of JS per frame on a mid phone;
 GPU texture memory under ~96 MB on desktop sizes, under ~48 MB on phones.
+Measured on the rain day (the heaviest), 844x390 @ DPR 2: 49 draw calls and
+about 0.5 ms JS on high, 40 and 0.3 ms on low; textures 36.5 MB + targets 14.8 MB.
+
+The bloom halo is sized against the world, not the glass: its two lobes are
+nominal on a 720p desktop (camera zoom 0.9) and shrink with the zoom down to
+60% on phones, where the camera is zoomed out to about half that scale.
 
 ## Testing
 
 `scripts/render-harness/run.mjs --renderer gl|2d` renders real bot runs in
 headless Chromium (WebGL runs on SwiftShader there: correct pictures, but its
 timing says nothing about real GPUs — judge JS time and draw-call counts).
+Besides run fractions and event marks it has points for the moments that are
+easy to forget: `ready` (idle on the start roof), `title` (the attract
+camera), `storm` (the peak of a lightning strike), `splash`, `zip`.
 See `scripts/render-harness/README.md`.

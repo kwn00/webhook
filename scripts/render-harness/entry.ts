@@ -19,6 +19,7 @@ import { InputFeeder, type Trajectory, simulateRun } from "@/game/replay";
 import { type FxEvent, type InputEvent, type SimState, createSim, raycast, step } from "@/game/sim";
 import { CameraRig } from "@/client/camera";
 import { Canvas2DRenderer, type GameRenderer, GLRenderer } from "@/client/render";
+import { nextStrike } from "@/client/render/gl/layers/sky";
 import { ResolutionGovernor } from "@/client/render/governor";
 import type { AimView, Camera, GhostView, PlayerView, Quality, RenderFrame } from "@/client/types";
 
@@ -37,6 +38,8 @@ interface RendererConfig {
   atY: number;
   /** WebGL: overrides for numeric PostParams fields (look tuning). */
   post: Record<string, number>;
+  /** Frames rendered before a shot so trails, particles and animation are live (default 90). */
+  warm?: number;
 }
 
 interface SetupInfo {
@@ -355,7 +358,7 @@ class Session {
   }
 
   /** Play to `tick`, rendering the last `warm` frames so trails/particles are live. */
-  seek(tick: number, warm = 90): void {
+  seek(tick: number, warm = this.config.warm ?? 90): void {
     if (tick < this.sim.tick) this.restart();
     const startRender = tick - warm * STEPS_PER_FRAME;
     // After the finish the sim stops; keep counting frames so fx play out.
@@ -366,6 +369,35 @@ class Session {
       if (at >= startRender) this.render();
     }
     this.render();
+  }
+
+  /**
+   * Before the first press (phase "ready"): the runner idle on the start roof.
+   * `title` = the attract camera drifting over the city behind the title
+   * screen (`CameraRig.drift`), otherwise the follow camera at rest.
+   */
+  ready(title: boolean): void {
+    this.restart();
+    const dt = STEPS_PER_FRAME / TICK_RATE;
+    const s = this.sim;
+    const warm = this.config.warm ?? 90;
+    // The drift eases in slowly: let it settle unrendered first.
+    for (let i = 0; i < (title ? 900 : 0) + warm; i++) {
+      this.t += dt;
+      if (title) this.rig.drift(this.level.start, this.t, dt);
+      else this.rig.follow(s.x, s.y, 0, 0, dt);
+      if (i >= (title ? 900 : 0)) this.render();
+    }
+    this.render();
+  }
+
+  /** A rain day's lightning at its brightest: jump the clock to the next strike and render through its first pulse. */
+  storm(): void {
+    const at = nextStrike(this.level.seed, this.t + 0.1);
+    for (const age of [0.012, 0.028, 0.042]) {
+      this.t = at + age;
+      this.render();
+    }
   }
 
   /** Bots never hold a ledge zip; show one toward the nearest roof edge ahead. */
@@ -724,6 +756,12 @@ const harness = {
   },
   splash(): void {
     current().splash();
+  },
+  ready(title: boolean): void {
+    current().ready(title);
+  },
+  storm(): void {
+    current().storm();
   },
   zip(): void {
     current().zip();

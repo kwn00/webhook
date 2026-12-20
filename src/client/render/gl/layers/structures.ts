@@ -54,6 +54,8 @@ const AVIATION = 0xff5a2e;
 /** Light cone below a billboard. */
 const CONE_H = 250;
 const CONE_SPREAD = 46;
+/** Structures wider than this (monorails, crane jibs) count as long spans: thinner halo, cooler core. */
+const LONG_SPAN = 420;
 /** Spacing of the hook ticks under every structure. */
 const TICK = 24;
 const BEACON_STRIDE = 4;
@@ -205,7 +207,8 @@ export class Structures implements Layer {
       const h = r[o + 3];
       if (!v.overlaps(x, y, w, h, 200)) continue;
       const kind = r[o + 4];
-      f.lights.box(x + w * 0.5, y + h, w * 0.5, 0, 150, f.theme.primary, 0.7);
+      // Long spans (monorails, jibs) throw less light per unit: their length already makes them the brightest thing around.
+      f.lights.box(x + w * 0.5, y + h, w * 0.5, 0, w > LONG_SPAN ? 110 : 150, f.theme.primary, w > LONG_SPAN ? 0.42 : 0.62);
       if (kind === BILLBOARD) f.lights.addBox(x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, 130, r[o + 6], r[o + 7], r[o + 8], 0.5);
       else if (kind === SIGN) f.lights.addBox(x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, 110, r[o + 6], r[o + 7], r[o + 8], 0.5 * fl[r[o + 5]]);
     }
@@ -285,7 +288,7 @@ export class Structures implements Layer {
     const v = f.view;
     const r = this.recs;
     const c = f.theme.primary.hex;
-    const core = v.px(2.6);
+    const core = v.px(2.3);
     for (let i = i0; i <= i1; i++) {
       const o = i * REC;
       const x = r[o];
@@ -304,9 +307,12 @@ export class Structures implements Layer {
         b.quad(cx, y1, x + FRAME, y1, x - CONE_SPREAD, ye, cx, ye, pc, 0.11, pc, 0.02, pc, 0, pc, 0);
         b.quad(cx, y1, x1 - FRAME, y1, x1 + CONE_SPREAD, ye, cx, ye, pc, 0.11, pc, 0.02, pc, 0, pc, 0);
       }
+      // The hook surface: a thin hot strip. A monorail or a jib crosses the whole screen, so its halo is kept
+      // narrow and its core cooler than a sign's: a line of light, never a slab that floods the bloom.
+      const long = w > LONG_SPAN;
       b.mode(1, 1, 0);
-      b.glowLine(x, y1, x1, y1, 44, c, 0.45);
-      b.mode(3.4, 1, 0);
+      b.glowLine(x, y1, x1, y1, long ? 24 : 40, c, long ? 0.3 : 0.42);
+      b.mode(long ? 2.5 : 3.1, 1, 0);
       b.line(x, y1, x1, y1, core, c, 1);
     }
   }
@@ -479,8 +485,9 @@ function worldSign(kw: KitWriter, s: Solid, pal: Pal, sp: StructureSprites, colo
 }
 
 function worldBridge(kw: KitWriter, s: Solid, pal: Pal): void {
-  // Box girder: lighter towards the running surface, a guide rail on top, plate seams, a service strip.
-  kw.box(s.x, s.y, s.w, s.h, pal.steel, 0.5, BoxGrad.VERTICAL, 0.42);
+  // Box girder: a dark web, a little lighter towards the running surface, a guide rail on top, plate seams, a
+  // service strip. It takes little of the scene light, so the beam stays a silhouette above its own neon.
+  kw.box(s.x, s.y, s.w, s.h, mixHex(pal.body, pal.steel, 0.6), 0.22, BoxGrad.VERTICAL, 0.5);
   kw.box(s.x, s.y, s.w, 2.2, pal.rail, 0.6);
   kw.box(s.x, s.y + 5.2, s.w, 1, pal.body, 0.5);
   kw.box(s.x, s.y + s.h - 5, s.w, 1.2, pal.body, 0.5);
@@ -489,16 +496,16 @@ function worldBridge(kw: KitWriter, s: Solid, pal: Pal): void {
   for (let i = 1; i < n; i++) {
     const x = s.x + i * step;
     kw.box(x - 0.6, s.y + 6.4, 1.2, s.h - 11.6, pal.body, 0.5);
-    kw.box(x + 0.6, s.y + 6.4, 0.8, s.h - 11.6, pal.rail, 0.5, BoxGrad.NONE, 1);
+    kw.box(x + 0.6, s.y + 6.4, 0.8, s.h - 11.6, pal.steel, 0.3, BoxGrad.NONE, 1);
     // Rail fixings on the running surface.
     kw.box(x - step * 0.5 - 2, s.y + 2.2, 4, 1.4, pal.rail, 0.6);
   }
   // End caps.
-  kw.box(s.x, s.y, 5, s.h, pal.rail, 0.5, BoxGrad.VERTICAL, 0.5);
-  kw.box(s.x + s.w - 5, s.y, 5, s.h, pal.rail, 0.5, BoxGrad.VERTICAL, 0.5);
-  // Under-lights between the ticks.
-  const lamps = Math.max(2, Math.round(s.w / 120));
-  for (let i = 0; i < lamps; i++) kw.glow(s.x + ((i + 0.5) * s.w) / lamps, s.y + s.h + 3, 30, 15, pal.primary, 0.5, 0, 1.6);
+  kw.box(s.x, s.y, 5, s.h, pal.rail, 0.35, BoxGrad.VERTICAL, 0.5);
+  kw.box(s.x + s.w - 5, s.y, 5, s.h, pal.rail, 0.35, BoxGrad.VERTICAL, 0.5);
+  // Small under-lamps between the ticks: points of light on the strip, not a second glow layer.
+  const lamps = Math.max(2, Math.round(s.w / 180));
+  for (let i = 0; i < lamps; i++) kw.glow(s.x + ((i + 0.5) * s.w) / lamps, s.y + s.h + 2, 13, 8, pal.primary, 0.4, 0, 1.6);
 }
 
 function worldCrane(kw: KitWriter, s: Solid, pal: Pal, beacons: number[]): void {
