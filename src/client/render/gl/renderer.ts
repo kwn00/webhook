@@ -133,6 +133,7 @@ class Ctx implements RenderCtx {
     this.atlas = new Atlas(st, { mipmaps: true });
     this.text = new TextCache(st);
     this.post = new Post(st, this.programs);
+    this.post.attachEnv(this.env);
     this.lights = new Lights(st, this.programs);
   }
 
@@ -390,7 +391,15 @@ export class GLRenderer implements GameRenderer {
     ctx.env.fog = FOG[level.weather];
     ctx.atlas.reset();
     ctx.post.setLevel(theme);
+    const atlasHeight = ctx.atlas.height;
     for (const layer of core.layers) layer.setLevel?.(level, theme);
+    if (ctx.atlas.height !== atlasHeight) {
+      // The shared atlas grew while layers were adding sprites, which rescales every v coordinate:
+      // geometry an earlier layer baked from its Regions is stale. The texture never shrinks, so
+      // one more pass at the final height is stable (happens once per context, on the first level).
+      ctx.atlas.reset();
+      for (const layer of core.layers) layer.setLevel?.(level, theme);
+    }
   }
 
   private applySize(force: boolean): void {

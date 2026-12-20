@@ -140,7 +140,8 @@ const dither = /* glsl */ `
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 /** Triangular dither of +-amount 8-bit steps: breaks up banding in dark gradients. */
 vec3 dither8(vec3 c, vec2 fragCoord, float amount) {
-  return c + (ign(fragCoord) - ign(fragCoord + vec2(47.0, 17.0))) * (amount / 255.0);
+  float u = ign(fragCoord) * 2.0 - 1.0;
+  return c + sign(u) * (1.0 - sqrt(1.0 - abs(u))) * (amount / 255.0);
 }
 `;
 

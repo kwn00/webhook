@@ -32,12 +32,12 @@ export class CameraRig {
   }
 
   /**
-   * Base zoom. Landscape: ~860 world units tall, at least ~1350 wide.
+   * Base zoom. Landscape: ~780 world units tall, at least ~1240 wide (the hook range is 640).
    * Portrait: trade height for width so the player stays readable.
    */
   private baseZoom(): number {
     if (this.h > this.w * 1.1) return Math.min(this.h / 1500, this.w / 950);
-    return Math.min(this.h / 860, this.w / 1350);
+    return Math.min(this.h / 780, this.w / 1240);
   }
 
   /** Jump straight to a target (level load / restart). */

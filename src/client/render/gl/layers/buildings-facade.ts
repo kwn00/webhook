@@ -219,17 +219,21 @@ void main() {
   if (vExt.x > 0.0) {
     // Roof top face: a little lighter than the walls (it faces the sky), fading with depth.
     float depth = vLocal.y;
-    float v = val * (1.0 - 0.3 * depth) + 0.16;
+    float v = val * (1.0 - 0.3 * depth) + 0.3;
     // Back parapet and the shadow it throws forward.
-    v += 0.22 * smoothstep(0.9, 0.93, depth) - 0.12 * smoothstep(0.8, 0.9, depth) * (1.0 - step(0.9, depth));
+    v += 0.3 * smoothstep(0.9, 0.93, depth) - 0.22 * smoothstep(0.78, 0.9, depth) * (1.0 - step(0.9, depth));
     // The front lip under the neon.
-    v -= 0.1 * smoothstep(0.08, 0.0, depth);
+    v -= 0.16 * smoothstep(0.1, 0.0, depth);
     float side = min(vLocal.x, vSize.x - vLocal.x);
-    v -= 0.1 * smoothstep(6.0, 0.0, side);
+    v += 0.2 * smoothstep(5.0, 3.0, side) - 0.2 * smoothstep(9.0, 5.0, side) * step(5.0, side);
     c = mix(uDark, uLight, clamp(v, 0.0, 1.0)) * shade * light;
+    // A roof faces the sky: it takes some of its colour, and mirrors it where water stands.
+    c += uSkyLo * (0.07 + 0.05 * depth);
     float wet = gloss * (0.2 + 0.8 * uFx.y);
-    c += wet * (spill * 0.55 + uSkyLo * 0.18 * uFx.y);
-    c = mix(c, uFogColor, 0.1 * depth + uFx.x);
+    c += wet * (spill * 0.3 + uSkyLo * 0.22 * uFx.y);
+    // Never brighter than a dim surface: the neon line in front of it has to win.
+    c = min(c, vec3(0.5));
+    c = mix(c, uFogColor, 0.08 * depth + uFx.x);
   } else {
     float y = vLocal.y;
     float cap = vExt.y;
@@ -249,7 +253,9 @@ void main() {
     c = alb * light;
     float h = clamp((vWorldY - 520.0) / 980.0, 0.0, 1.0);
     vec3 sky = mix(uSkyHi, uSkyLo, h * h);
-    c += gloss * (sky * 0.3 + spill * 0.22);
+    // Glass mirrors the sky in broad diagonal sheets.
+    float sheet = sin((vLocal.x * 0.9 + vLocal.y) * 0.019 + vMat.y * 40.0);
+    c += gloss * (sky * (0.3 + 0.4 * smoothstep(0.35, 1.0, sheet)) + spill * 0.24);
     // The street's haze climbs the lowest storeys; below the street everything sinks into the dark.
     float hz = smoothstep(uFx.z - 420.0, uFx.z + 30.0, vWorldY);
     c = mix(c, uHaze, hz * hz * 0.34);

@@ -1,23 +1,29 @@
 /**
  * The street: the kill plane at STREET_Y and everything that sells it.
  *
- * Above the line a ground haze thickens towards it and turns red, with slow
- * plumes rising out of it. On the line a white-hot laser in the one danger
- * red (nothing else in the game uses it), energy running along it, holographic
- * warning labels floating over it. Below the line a wet road seen in
- * perspective: it starts at the feet of the play plane and comes towards the
- * camera as it goes down the screen, so deeper lanes are larger, faster and
- * scroll with more parallax. A band of chevrons marches along its far edge,
- * lane dashes and four lanes of blurred head- and tail-light streaks slide
- * over the asphalt, each with its smear on the wet surface, and the laser's
- * own reflection streaks down into the dark. The post pass mirrors the city
- * into the same surface (`post.params.reflection`, by how wet the day is).
+ * Above the line a ground haze thickens towards it and turns red, with wisps
+ * curling up out of it; right at the beam the haze covers what is behind it
+ * instead of adding to it, so the red stays red on a pale foggy day too. On
+ * the line a white-hot laser in the one danger red (nothing else in the game
+ * uses it), energy running along it, holographic warning labels floating over
+ * it. Below the line a wet road seen in perspective: it starts at the feet of
+ * the play plane and comes towards the camera as it goes down the screen, so
+ * deeper lanes are larger, faster, softer and scroll with more parallax. A
+ * band of warning chevrons marches along its far edge; five lanes of traffic
+ * slide over the asphalt as long-exposure light (a faint continuous trail,
+ * blurred head- and tail-light streaks, each with its smear running down the
+ * wet surface), and the laser's own reflection streaks into the dark. The post
+ * pass mirrors the city into the same surface (`post.params.reflection`, by
+ * how wet the day is).
  *
  * Everything gets hotter with `f.danger`: glow width, haze, the red band
  * light on the building bases, and a red rim creeping up the screen (FRONT).
+ * A fall through the beam makes it ring: a flare on the spot and two pulses
+ * racing apart along the line.
  *
  * Cost: one blended quad for haze + road (3 noise taps on high, 2 on low),
- * then ~90 batch quads that ride in the shared batch. 2-3 draw calls.
+ * then ~20-110 batch quads that ride in the shared batch, only while the
+ * street is in view. 2-3 draw calls.
  */
 import { STREET_Y } from "@/game/constants";
 import type { Level } from "@/game/level";
@@ -37,10 +43,10 @@ const NOISE_UNIT = 1;
 /** Perspective of the road: scale and parallax grow by this per world unit below the line. */
 const PERSP = 0.0056;
 /** Chevron band on the road's far edge: offset below the line, height, period (world units), speed (periods/s). */
-const CHEV_Y = 4;
-const CHEV_H = 12;
-const CHEV_P = 34;
-const CHEV_SPEED = 1.5;
+const CHEV_Y = 5;
+const CHEV_H = 15;
+const CHEV_P = 42;
+const CHEV_SPEED = 1.3;
 const HEADLIGHT = 0xfff0c8;
 /** Seconds the laser keeps ringing after the player fell through it. */
 const BREACH_TIME = 0.75;
@@ -48,11 +54,13 @@ const LABEL_STEP = 820;
 
 /** Per lane: depth below the line, spacing, speed (lane units/s, sign = direction), streak length, width, colour (0 head, 1 tail). */
 const LANES = new Float32Array([
-  24, 150, 300, 42, 2.1, 1,
-  50, 215, -450, 62, 2.9, 0,
-  90, 300, 650, 98, 4.3, 1,
-  148, 430, -880, 152, 6.6, 0,
+  30, 132, 250, 34, 1.7, 1,
+  47, 178, -360, 48, 2.2, 0,
+  72, 246, 500, 70, 3.0, 1,
+  108, 335, -690, 104, 4.2, 0,
+  160, 470, 940, 160, 6.0, 1,
 ]);
+const LANE_COUNT = 5;
 const LANE_STRIDE = 6;
 
 const VS = /* glsl */ `
@@ -87,42 +95,49 @@ void main() {
   float pulse = uAnim.x;
   float danger = uAnim.y;
   if (d < 0.0) {
-    // Ground haze: thicker and redder towards the line, plumes rising out of it.
+    // Ground haze: thicker and redder towards the line, wisps curling up out of it.
     float k = clamp(1.0 + d / ${HAZE_H.toFixed(1)}, 0.0, 1.0);
-    float n = texture(uNoise, vec2(vWorld.x * 0.0011 + uScroll.x, vWorld.y * 0.0031 + uScroll.y)).r;
-    float plume = texture(uNoise, vec2(vWorld.x * 0.0037 - uScroll.x * 1.7, vWorld.y * 0.0011 + uScroll.y * 1.6)).r;
-    float body = k * k * (0.3 + 0.62 * n) * uAnim.w;
+    float n = texture(uNoise, vec2(vWorld.x * 0.0011 + uScroll.x, vWorld.y * 0.0027 + uScroll.y)).r;
+    float w = texture(uNoise, vec2(vWorld.x * 0.0031 - uScroll.x * 1.7, vWorld.y * 0.0043 + uScroll.y * 2.6)).r;
     float k2 = k * k;
-    float red = k2 * k2 * k * (0.5 + 0.5 * pulse) + k2 * k * smoothstep(0.42, 0.9, plume) * 0.55;
-    red *= 0.75 + 1.5 * danger;
-    vec3 col = uHaze * body * 0.62 + uDanger * red * 0.55;
-    fragColor = sceneOut(vec4(col, body * 0.5 + red * 0.12));
+    float body = k2 * (0.34 + 0.6 * n) * uAnim.w;
+    float wisp = smoothstep(0.38, 0.86, n * 0.5 + w * 0.5);
+    // A tight glow hugging the beam, and the wisps that carry its colour upwards.
+    float k4 = k2 * k2;
+    float red = k4 * k2 * k * (0.55 + 0.3 * pulse) + k2 * k * (0.1 + wisp * 0.62);
+    red *= 0.7 + 1.6 * danger;
+    // Close to the beam the haze stops adding to what is behind it and covers it instead: on a bright
+    // foggy day red light over pale violet would read as pink, and this red must stay this red.
+    float cover = k4 * k4 * k4;
+    vec3 col = uHaze * body * 0.5 * (1.0 - cover) + uDanger * (red * 0.6 + cover * 0.16);
+    fragColor = sceneOut(vec4(col, min(body * 0.46 * (1.0 - cover) + red * 0.14 + cover * 0.8, 0.94)));
     return;
   }
   // The road, in perspective: the line is its far edge.
   float pf = 1.0 + d * ${PERSP.toFixed(4)};
   float xl = uScroll.z + (vWorld.x - uScroll.z) / pf;
   float gv = log(pf);
-  float fall = exp(-d * 0.0125);
+  float fall = exp(-d * 0.0105);
   float patches = texture(uNoise, vec2(xl * 0.0009, gv * 0.6)).r;
   // Streaks that run away from the viewer: what a wet road does to every light above it.
   float smear = texture(uNoise, vec2(xl * 0.0125, gv * 0.22 + 0.3)).r;
   float wet = uAnim.z;
-  vec3 col = mix(uDeep, uRoad, fall * (0.42 + 0.58 * patches));
+  vec3 col = mix(uDeep, uRoad, fall * (0.4 + 0.6 * patches));
   if (uClock.w > 0.5) col *= 0.82 + 0.36 * texture(uNoise, vec2(xl * 0.012, gv * 7.0)).r;
-  float sheen = exp(-d * 0.027) * (0.16 + 0.84 * smear * smear) * (0.45 + 0.55 * wet);
-  col += uDanger * sheen * (0.34 + 0.4 * pulse + 0.9 * danger);
+  // Standing water picks up the colour of the air.
+  col += uHaze * (fall * wet * 0.2 * smoothstep(0.45, 0.8, patches));
+  float sheen = exp(-d * 0.03) * (0.12 + 0.88 * smear * smear) * (0.45 + 0.55 * wet);
+  col += uDanger * sheen * (0.3 + 0.28 * pulse + 0.9 * danger);
 
-  // Lane dashes between the traffic lanes and solid edge lines, thinning with distance.
+  // Lane dashes between the traffic lanes, thinning with distance.
   float px = 1.0 / uCamera.w;
   float e = 1.5 * px / (150.0 * pf);
   float u = fract(xl / 150.0);
   float dash = smoothstep(0.0, e, u) * (1.0 - smoothstep(0.42, 0.42 + e, u));
-  float m = (1.0 - smoothstep(0.9 * pf, 0.9 * pf + px, abs(d - 37.0))) * dash;
-  m += (1.0 - smoothstep(1.1 * pf, 1.1 * pf + px, abs(d - 69.0))) * dash;
-  m += (1.0 - smoothstep(1.4 * pf, 1.4 * pf + px, abs(d - 118.0))) * dash;
-  m += (1.0 - smoothstep(1.7 * pf, 1.7 * pf + px, abs(d - 186.0)));
-  col += uMark * m * (0.1 + 0.3 * fall) * (0.6 + 0.4 * patches);
+  float m = (1.0 - smoothstep(0.8 * pf, 0.8 * pf + px, abs(d - 59.0))) * dash;
+  m += (1.0 - smoothstep(1.0 * pf, 1.0 * pf + px, abs(d - 89.0))) * dash;
+  m += (1.0 - smoothstep(1.3 * pf, 1.3 * pf + px, abs(d - 133.0))) * dash;
+  col += uMark * m * (0.03 + 0.15 * fall) * (0.45 + 0.55 * patches);
 
   // Chevrons marching along the far edge.
   float cb = (d - ${CHEV_Y.toFixed(1)}) / ${CHEV_H.toFixed(1)};
@@ -132,7 +147,7 @@ void main() {
     float aa = 2.0 * px / ${CHEV_P.toFixed(1)};
     float stripe = smoothstep(0.5 + aa, 0.5 - aa, f);
     float edge = smoothstep(0.0, 0.2, cb) * smoothstep(1.0, 0.8, cb);
-    col += uDanger * stripe * edge * (0.75 + 0.5 * pulse + 1.6 * danger);
+    col += uDanger * stripe * edge * (0.62 + 0.3 * pulse + 1.5 * danger);
   }
   fragColor = sceneOut(vec4(col, 1.0));
 }
@@ -224,7 +239,8 @@ export class Street implements Layer {
   }
 
   fx(ev: FxEvent, t: number): void {
-    if (ev.type !== "fall") return;
+    // A manual respawn is a "fall" in mid-air: only a real one goes through the beam.
+    if (ev.type !== "fall" || ev.y < STREET_Y - 8) return;
     this.breachX = ev.x;
     this.breachT = t;
   }
@@ -250,7 +266,7 @@ export class Street implements Layer {
     const age = f.t - this.breachT;
     if (age >= 0 && age < BREACH_TIME) {
       const k = 1 - age / BREACH_TIME;
-      f.lights.point(this.breachX, STREET_Y, 520, f.theme.danger, 2.6 * k * k);
+      f.lights.point(this.breachX, STREET_Y, 440, f.theme.danger, 1.9 * k * k);
     }
   }
 
@@ -283,42 +299,50 @@ export class Street implements Layer {
     quad.draw();
   }
 
-  /** Light streaks sliding along the lanes: a soft tail, a hot head and its smear on the wet road. */
+  /** Light streaks sliding along the lanes: a soft tail, a hot head and its long smear on the wet road. */
   private drawTraffic(f: FrameCtx): void {
     const b = f.batch;
     const v = f.view;
     const t = f.t;
     const high = this.quality === "high";
     const hw = (v.x1 - v.x0) * 0.5;
-    const smear = 0.16 + 0.2 * this.wet;
-    for (let l = 0; l < 4; l++) {
+    const wet = this.wet;
+    const smear = 0.17 + 0.2 * wet;
+    for (let l = 0; l < LANE_COUNT; l++) {
       const o = l * LANE_STRIDE;
       const depth = LANES[o];
       const y = STREET_Y + depth;
       const spacing = LANES[o + 1];
       const speed = LANES[o + 2];
+      const pf = 1 + depth * PERSP;
       const width = LANES[o + 4];
       if (y - width * 4 > v.y1) continue;
-      const pf = 1 + depth * PERSP;
       const dir = speed > 0 ? 1 : -1;
-      const color = LANES[o + 5] > 0.5 ? DANGER : HEADLIGHT;
+      const tail = LANES[o + 5] > 0.5;
+      const color = tail ? DANGER : HEADLIGHT;
       const reach = LANES[o + 3] * 1.4;
       const shift = speed * t;
+      // Lanes closer to the lens are further out of focus: wider, softer, dimmer.
+      const focus = 1 / (1 + depth * 0.004);
+      const drop = (15 + 20 * wet) * pf;
+      // The long exposure of everything that already went by: a faint continuous trail down the lane.
+      b.mode(1, 1, 0);
+      b.glowLine(v.x0 - 10, y, v.x1 + 10, y, width * 4.5, color, (tail ? 0.2 : 0.1) * focus, 2);
       // The lane's own x: what the view covers at this depth.
       const n0 = Math.floor((v.camX - hw / pf - reach - shift) / spacing) - 1;
       const n1 = Math.floor((v.camX + hw / pf + reach - shift) / spacing) + 1;
       for (let n = n0; n <= n1; n++) {
-        const h = Math.imul(n * 4 + l, 0x9e3779b1) >>> 0;
-        if ((h & 7) === 0) continue;
+        const h = Math.imul(n * 8 + l, 0x9e3779b1) >>> 0;
+        if ((h & 7) < 2) continue;
         const lx = n * spacing + shift + ((h >>> 8) % 1000) * 0.00055 * spacing;
         const x = v.camX + (lx - v.camX) * pf;
-        const len = LANES[o + 3] * (0.7 + ((h >>> 20) & 7) * 0.085) * pf;
-        const bright = 0.7 + ((h >>> 24) & 3) * 0.1;
-        b.mode(1.2, 1, 0);
-        b.glowLine(x, y, x - dir * len, y, width * 3.2, color, 0.42 * bright, 2);
-        if (high) b.glowEllipse(x - dir * len * 0.1, y + width * 3.4, width * 2.4 + len * 0.1, width * 6.5, color, smear * bright, 2.2);
-        b.mode(3.4, 1, 0);
-        b.glowLine(x, y, x - dir * len * 0.13, y, width * 1.5, color, bright, 2.6);
+        const len = LANES[o + 3] * (0.75 + ((h >>> 20) & 7) * 0.11) * pf;
+        const bright = (0.62 + ((h >>> 24) & 3) * 0.12) * focus;
+        b.mode(1.1, 1, 0);
+        b.glowLine(x, y, x - dir * len, y, width * 4.2, color, (tail ? 0.5 : 0.36) * bright, 2.4);
+        if (high) b.glowEllipse(x - dir * width, y + drop * 0.6, width * 1.7 + len * 0.04, drop, color, smear * bright, 1.6);
+        b.mode(tail ? 2.2 : 2.6, 1, 0);
+        b.glowEllipse(x - dir * width * 1.4, y, width * 3.2, width * 1.3, color, bright, 2.4);
       }
     }
   }
@@ -334,37 +358,40 @@ export class Street implements Layer {
     const pulse = this.pulse(t);
     const red = th.danger.hex;
 
-    b.mode(1.15, 1, 0);
-    b.glowLine(x, STREET_Y, x + w, STREET_Y, 230 + 170 * dg, red, (0.36 + 0.3 * dg) * pulse, 2.3);
-    b.mode(1.9, 1, 0);
-    b.glowLine(x, STREET_Y, x + w, STREET_Y, 34 + 34 * dg, red, 0.8 * pulse, 2);
+    // A wide breath of red over everything near the line, then the saturated tube, then the white-hot core.
+    // The halos are only partly additive, so they stay red over a bright background too.
+    b.mode(1, 0.6, 0);
+    b.glowLine(x, STREET_Y, x + w, STREET_Y, 200 + 160 * dg, red, (0.22 + 0.24 * dg) * pulse, 2.4);
+    b.mode(1.3, 0.5, 0);
+    b.glowLine(x, STREET_Y, x + w, STREET_Y, 22 + 18 * dg, red, 0.8 * pulse, 1.7);
 
     // Energy running along the beam.
-    b.mode(3, 1, 0);
+    b.mode(2.4, 1, 0);
     const step = 560;
     const run = (t * 760) % step;
+    const thick = Math.max(2.6, v.px(3.2));
     for (let gx = Math.floor((v.x0 - 80) / step) * step + run; gx < v.x1 + 80; gx += step) {
-      b.glowEllipse(gx, STREET_Y, 74, v.px(5), red, 0.85, 2);
+      b.glowEllipse(gx, STREET_Y, 64, thick, red, 0.75, 2);
     }
 
-    // Where the player went through, the beam rings: two pulses racing apart.
+    // Where the player went through, the beam rings: a flare on the spot and two pulses racing apart.
     const age = t - this.breachT;
     if (age >= 0 && age < BREACH_TIME) {
       const k = 1 - age / BREACH_TIME;
       const reach = age * 2600;
-      b.mode(3.4, 1, 0);
-      b.glow(this.breachX, STREET_Y, 60 + 200 * k, red, k * k, 2);
-      b.glowEllipse(this.breachX - reach, STREET_Y, 150 + reach * 0.2, 9 + 26 * k, red, k, 2);
-      b.glowEllipse(this.breachX + reach, STREET_Y, 150 + reach * 0.2, 9 + 26 * k, red, k, 2);
+      b.mode(2.6, 1, 0);
+      b.glowEllipse(this.breachX, STREET_Y, 60 + 230 * k, 5 + 20 * k * k, red, k, 2);
+      b.glowEllipse(this.breachX - reach, STREET_Y, 110 + reach * 0.15, 5 + 13 * k, red, 0.85 * k, 2);
+      b.glowEllipse(this.breachX + reach, STREET_Y, 110 + reach * 0.15, 5 + 13 * k, red, 0.85 * k, 2);
     }
 
-    b.mode(4.4, 1, 0);
-    b.line(x, STREET_Y, x + w, STREET_Y, v.px(2.4 + 1.6 * dg), red, 1);
+    b.mode(2.8, 1, 0);
+    b.line(x, STREET_Y, x + w, STREET_Y, Math.max(2, v.px(2.1)) * (1 + 0.6 * dg), red, 1);
 
     // Holographic warnings hovering over the beam.
     const labels = this.labels;
     if (labels.length === 0) return;
-    b.mode(2.1, 1, 0);
+    b.mode(1.55, 1, 0);
     const scale = Math.max(1, v.px(0.62));
     for (let n = Math.floor((v.x0 - 200) / LABEL_STEP); n * LABEL_STEP < v.x1 + 200; n++) {
       const h = Math.imul(n, 0x85ebca6b) >>> 0;
@@ -387,9 +414,9 @@ export class Street implements Layer {
     const a = dg * (0.85 + 0.15 * Math.sin(f.t * 19));
     b.setView(v.screen);
     b.mode(1, 1, 0);
-    b.gradient(0, v.cssH * 0.52, v.cssW, v.cssH * 0.48, red, 0, red, 0.5 * a);
-    b.gradientH(0, 0, v.cssW * 0.14, v.cssH, red, 0.22 * a, red, 0);
-    b.gradientH(v.cssW * 0.86, 0, v.cssW * 0.14, v.cssH, red, 0, red, 0.22 * a);
+    b.gradient(0, v.cssH * 0.52, v.cssW, v.cssH * 0.48, red, 0, red, 0.36 * a);
+    b.gradientH(0, 0, v.cssW * 0.14, v.cssH, red, 0.18 * a, red, 0);
+    b.gradientH(v.cssW * 0.86, 0, v.cssW * 0.14, v.cssH, red, 0, red, 0.18 * a);
   }
 
   dispose(): void {

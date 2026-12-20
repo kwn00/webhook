@@ -299,6 +299,12 @@ Region. World-space signage that should bloom belongs in the atlas instead
 this.prog = rc.programs.create("skyline", VS, FS);   // no #version / precision: added for you
 ```
 
+- Order inside a custom draw: set uniforms first, bind textures last. `Program.u*`
+  setters flush the batch, and a batch flush rebinds texture unit 0.
+- Never copy atlas `Region` uv values into static buffers and assume the atlas
+  keeps its size: it can grow while other layers add sprites. The core re-runs
+  every `setLevel` once when that happens, so build from Regions in `setLevel`
+  (not `init`) and you are safe.
 - `#include <chunk>`: `frame`, `view`, `light`, `noise`, `sdf`, `tone`,
   `dither`, `scene_out`, `batch_frag` (see `core/chunks.ts`). Each lands once.
 - Defined for you: `VERTEX` / `FRAGMENT`, `HDR` (float scene target),

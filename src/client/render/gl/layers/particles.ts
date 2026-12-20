@@ -264,8 +264,8 @@ export class Particles implements Layer, ParticleSink {
           this.fan(EMBER, 6, hx, hy, 0, TAU, 30, 140, 0.8, 5, sec, sec, 2.2, 10);
           this.ring(hx, hy, 10, 78, 0.34, sec, 3.4, 3.2);
           this.ring(hx, hy, 6, 44, 0.2, white, 2.6, 2);
-          this.flash(hx, hy, 70, 0.16, sec, 2.6);
-          this.flash(hx, hy, 120, 0.2, sec, 1.2, 0.1, 0);
+          this.flash(hx, hy, 64, 0.16, sec, 1.5);
+          this.flash(hx, hy, 120, 0.2, sec, 1, 0.1, 0);
           this.flare(hx, hy, 300, 2.4, 0.28, sec);
         } else {
           const ledge = p > 0.7;
@@ -274,7 +274,7 @@ export class Particles implements Layer, ParticleSink {
           this.fan(EMBER, 3, hx, hy, back, 2.6, 30, 120, 0.6, 4, c, c, 2);
           this.fan(DUST, 3, hx, hy, back, 2.4, 40, 140, 0.4, 7, this.cDust, this.cDust, 1);
           this.ring(hx, hy, 6, ledge ? 58 : 46, 0.26, c, 2.8, 2.6);
-          this.flash(hx, hy, 46, 0.13, c, 2.4);
+          this.flash(hx, hy, 44, 0.13, c, 1.5);
           this.flare(hx, hy, 220, 1.7, 0.22, c);
         }
         break;
@@ -315,8 +315,8 @@ export class Particles implements Layer, ParticleSink {
         this.fan(STREAK, 8, x, y, heading, 0.5, 900, 1700, 0.3, 110, acc, white, 2, 40);
         this.ring(x, y, 58, 180, 0.46, acc, 3.2, 5);
         this.ring(x, y, 40, 116, 0.3, white, 2.2, 2.2);
-        this.flash(x, y, 150, 0.22, acc, 2.2);
-        this.flash(x, y, 300, 0.26, acc, 1.5, 0.07, 0);
+        this.flash(x, y, 130, 0.2, acc, 1.1);
+        this.flash(x, y, 300, 0.26, acc, 1.2, 0.07, 0);
         this.flare(x, y, 440, 2.6, 0.42, acc);
         post.shockwave(x, y, 290, 18, 0.5);
         post.flash(th.accent, 0.08 + 0.06 * p);
@@ -337,11 +337,11 @@ export class Particles implements Layer, ParticleSink {
         for (let k = 0; k < s; k++) {
           this.pool.spawn(STREAK, x + (Math.random() - 0.5) * 60, roof - Math.random() * 300, 0, -700 - Math.random() * 800, 0.3 + Math.random() * 0.2, 70 + Math.random() * 90, k % 2 === 0 ? acc : white, 2.2);
         }
-        this.ring(x, roof, 20, 320, 0.6, acc, 2.6, 6, 0.22);
+        this.ring(x, roof, 20, 320, 0.6, acc, 1.5, 5, 0.22);
         this.ring(x, y, 12, 90, 0.34, white, 2, 2.4);
-        this.flash(x, y, 480, 0.34, acc, 1.8, 0.09, UP);
-        this.flash(x, roof, 130, 0.3, acc, 2);
-        this.flare(x, y, 480, 2.3, 0.5, acc);
+        this.flash(x, y, 480, 0.34, acc, 1.1, 0.07, UP);
+        this.flash(x, roof, 110, 0.3, acc, 0.9, 0.35, 0);
+        this.flare(x, y, 480, 1.4, 0.5, acc);
         post.flash(th.accent, 0.16);
         break;
       }
@@ -360,15 +360,15 @@ export class Particles implements Layer, ParticleSink {
         const redHot = this.cDangerHot;
         const k = 0.6 + 0.5 * p;
         // The street takes the runner: a red eruption, shrapnel, a glitching column where they fell.
-        this.fan(SPARK, 56, x, STREET_Y - 4, UP, 2.4, 450 * k, 1500 * k, 0.8, 3.2, red, redHot, 4.6, 40);
+        this.fan(SPARK, 56, x, STREET_Y - 4, UP, 2.4, 450 * k, 1500 * k, 0.8, 3.2, red, red, 3.2, 40);
         this.fan(SHARD, 16, x, STREET_Y - 6, UP, 2, 320, 980, 1.1, 11, red, redHot, 2.2, 30);
         this.fan(EMBER, 22, x, STREET_Y - 10, UP, 2.6, 60, 320, 1.4, 6, red, redHot, 2.4, 60);
         this.fan(PIXEL, 26, x, STREET_Y - 90, UP, 0.5, 40, 520, 0.6, 8, red, white, 2.4, 60);
         this.fan(DUST, 10, x, STREET_Y - 8, UP, 3, 120, 420, 0.8, 22, mixHex(red, 0x000000, 0.55), mixHex(red, 0x000000, 0.7), 1, 30);
         this.ring(x, STREET_Y, 12, 460, 0.7, red, 3.4, 9, 0.17);
         this.ring(x, STREET_Y, 10, 260, 0.5, redHot, 2.6, 4, 0.17);
-        this.flash(x, STREET_Y - 10, 320, 0.32, red, 2.6);
-        this.flash(x, STREET_Y - 4, 640, 0.36, red, 2, 0.06, 0);
+        this.flash(x, STREET_Y - 10, 300, 0.32, red, 1.5);
+        this.flash(x, STREET_Y - 4, 640, 0.36, red, 1.5, 0.06, 0);
         this.flare(x, STREET_Y - 20, 580, 3, 0.6, red);
         post.shockwave(x, STREET_Y, 440, 24, 0.6);
         post.flash(th.danger, 0.3);
@@ -378,8 +378,8 @@ export class Particles implements Layer, ParticleSink {
 
       case "respawn": {
         // Beam-in: a column of light, pixels raining into place, a ring closing on the runner.
-        this.flash(x, y - 110, 260, 0.34, prim, 2.4, 0.06, UP);
-        this.flash(x, y, 60, 0.3, hot, 2);
+        this.flash(x, y - 110, 260, 0.34, prim, 1.6, 0.06, UP);
+        this.flash(x, y, 56, 0.3, hot, 1.3);
         const n = Math.round(30 * this.density);
         for (let k = 0; k < n; k++) {
           this.pool.spawn(PIXEL, x + (Math.random() - 0.5) * 30, y - 20 - Math.random() * 240, 0, 500 + Math.random() * 600, 0.3 + Math.random() * 0.35, 4 + Math.random() * 3, k % 3 === 0 ? 0xffffff : prim, 2.2);
@@ -455,8 +455,8 @@ export class Particles implements Layer, ParticleSink {
     this.fan(CONFETTI, 40, x, y, UP, 2.4, 420, 1250, 3.2, 9, this.cSecondary, 0xffffff, 1.3, 40);
     this.ring(x, y, 20, 400, 0.8, acc, 3.2, 7);
     this.ring(x, y, 10, 230, 0.6, this.cPrimaryHot, 2.4, 3);
-    this.flash(x, y, 380, 0.4, acc, 2.4);
-    this.flash(x, y, 760, 0.45, acc, 1.8, 0.05, 0);
+    this.flash(x, y, 300, 0.4, acc, 1.1);
+    this.flash(x, y, 760, 0.45, acc, 1.2, 0.05, 0);
     this.flare(x, y, 600, 3, 0.8, acc);
 
     // Shells go up from the roofs around the gate, the first ones right away.
@@ -506,8 +506,8 @@ export class Particles implements Layer, ParticleSink {
       pool.spawn(STAR, x, y, Math.cos(a) * s, Math.sin(a) * s, 0.95 + Math.random() * 0.6, 2.6 + Math.random() * 1.2, inner ? pale : c, 4.2);
     }
     this.fan(EMBER, 14, x, y, 0, TAU, 30, 200, 1.9, 4.5, pale, c, 2.2, 30);
-    this.flash(x, y, 230, 0.26, c, 2.2);
-    this.flash(x, y, 60, 0.14, 0xffffff, 3);
+    this.flash(x, y, 220, 0.26, c, 1.2);
+    this.flash(x, y, 54, 0.14, 0xffffff, 2);
     this.ring(x, y, 20, 190, 0.42, c, 1.5, 2.4);
     this.flare(x, y, 560, 1.9, 0.55, c);
     if (rc) {

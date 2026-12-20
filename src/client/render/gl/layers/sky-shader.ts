@@ -196,6 +196,10 @@ void main() {
     float v = bp.y / R;
     vec3 sc = mix(uSun0, uSun1, smoothstep(-1.0, 0.05, v));
     sc = mix(sc, uSun2, smoothstep(-0.05, 0.95, v)) * uSunP.w;
+#ifndef HDR
+    // Without a float target nothing above 1 survives: keep the disc inside the display range so its gradient shows.
+    sc *= 0.84;
+#endif
     // Synthwave stripes: gaps that widen towards the bottom, drifting slowly down.
     float sv = v - uSunP.x;
     float k = sv * uSunP.y - time * 0.02;
@@ -219,8 +223,11 @@ void main() {
     }
     float lit = smoothstep(-0.08, 0.2, dot(vec3(n, z), uMoonDir));
     vec3 mc = uMoonCol * albedo * (0.62 + 0.38 * z) * (lit * uMoonP.x + uMoonP.y);
+#ifndef HDR
+    mc *= 0.72;
+#endif
     // The unlit part still hides the stars behind it: it takes the sky colour, a touch brighter.
-    c = mix(c, mix(mix(uBottom, uTop, g) * 1.05, vec3(0.0), 0.0) + mc, disc);
+    c = mix(c, mix(uBottom, uTop, g) * 1.05 + mc, disc);
 #endif
   }
 
@@ -255,12 +262,12 @@ void main() {
     float lx = (vSky.x - uFlash.y) / 820.0;
     float reach = 0.22 + 0.78 * exp(-lx * lx);
     float inside = 0.25 + 1.35 * dens * dens;
-    c += uFlashCol * (uFlash.x * reach * inside * (0.55 + 0.45 * smoothstep(-60.0, 300.0, up)));
+    c += uFlashCol * (uFlash.x * reach * inside * (0.4 + 0.4 * smoothstep(-60.0, 300.0, up)));
 #ifndef LOW
     if (uFlash.z > 0.0 && vSky.y > uBolt.y && vSky.y < uBolt.z) {
       float y01 = (vSky.y - uBolt.y) / (uBolt.z - uBolt.y);
       float wob = (texture(uNoise, vec2(vSky.y * 0.0019 + uFlash.w, uFlash.w * 3.1)).b - 0.5) * uBolt.w * (0.25 + y01)
-        + (texture(uNoise, vec2(vSky.y * 0.011, uFlash.w * 7.7)).a - 0.5) * 42.0;
+        + (texture(uNoise, vec2(vSky.y * 0.007, uFlash.w * 7.7)).a - 0.5) * 30.0;
       float dx = abs(vSky.x - (uFlash.y + wob));
       float w = max(2.4, px * 1.6);
       float fade = smoothstep(0.0, 0.08, y01) * (1.0 - 0.45 * y01);

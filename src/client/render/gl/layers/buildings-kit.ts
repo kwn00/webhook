@@ -11,7 +11,7 @@
  *   f32  ux, uy, vx, vy       the quad's two edge vectors (so quads can be rotated / sheared)
  *   f32  d0, d1               roof depth at the quad's bottom / top edge (0 = on the play plane)
  *   u16  u0, v0, u1, v1       atlas uv (normalized)
- *   u8   tint r, g, b, lit    lit albedo colour and how much the scene light applies
+ *   u8   tint r, g, b, lit    surface colour as seen under ambient light alone, and how much the scene light applies
  *   u8   emis r, g, b, gain   emissive colour, gain / 8
  *   u8   mode, flick, seed, extra
  *
@@ -43,8 +43,8 @@ export const KIT_STRIDE = 56;
 
 export const KitMode = { SPRITE: 0, WINDOW: 1, BOX: 2, GLOW: 3 } as const;
 
-/** BOX gradient shapes (`seed` byte of a BOX instance). */
-export const BoxGrad = { NONE: 0, VERTICAL: 1, HORIZONTAL: 2, ROUND_U: 3, ROUND_V: 4 } as const;
+/** BOX gradient shapes (`seed` byte of a BOX instance). 1-4 scale the colour by `k` across the box; FADE_UP / FADE_ALONG scale its coverage towards the top / the far end. */
+export const BoxGrad = { NONE: 0, VERTICAL: 1, HORIZONTAL: 2, ROUND_U: 3, ROUND_V: 4, FADE_UP: 5, FADE_ALONG: 6 } as const;
 
 export const FLICKER_CHANNELS = 16;
 /** Channel 0 is always 1. 1..7 neon buzz, 8..11 beacon blinks (phase shifted), 12..15 dying tubes. */
@@ -83,6 +83,8 @@ uniform vec4 uView;
 uniform vec4 uFlick[4];
 /** x = emissive multiplier, y = window halo size (world units), z = wetness, w = fade towards the fog colour. */
 uniform vec4 uKit;
+/** Baked atlas height / current atlas height: the shared atlas may grow (downwards) after these uvs were written. */
+uniform float uVScale;
 out vec2 vUv;
 out vec2 vCorner;
 /** BOX: px from the box centre. WINDOW: world units from the pane's top-left. */
@@ -146,7 +148,7 @@ void main() {
   }
   vec2 p = aPos.xy + aAxes.xy * q.x + aAxes.zw * q.y;
   p.y -= (aPos.z - uCamera.y) * mix(aDepth.y, aDepth.x, c.y);
-  vUv = mix(aUv.xy, aUv.zw, c);
+  vUv = mix(aUv.xy, aUv.zw, c) * vec2(1.0, uVScale);
   vCorner = c;
   vTint = aTint;
   vEmis = vec4(aEmis.rgb * (aEmis.a * 8.0 * glow * uKit.x), glow);
@@ -176,7 +178,7 @@ void main() {
   vec4 o;
   if (mode == 0) {
     vec3 light = sceneLight();
-    vec3 shade = mix(vec3(1.0), light, vTint.a);
+    vec3 shade = mix(vec3(1.0), light / max(uAmbient.rgb, vec3(0.04)), vTint.a);
     vec3 glint = max(light - uAmbient.rgb, 0.0);
     vec3 c = vTint.rgb * s.b * shade + vEmis.rgb * s.r + s.g * (vTint.rgb * shade * 0.6 + glint * (0.25 + 0.75 * uKit.z));
     c = mix(c, uFogColor * s.a, uKit.w);
@@ -192,6 +194,8 @@ void main() {
     // Interior: brighter under the ceiling light, dimmer into the corners.
     float v = 0.62 + 0.5 * (1.0 - n.y);
     v *= 1.0 - 0.3 * abs(n.x - 0.5);
+    // No two rooms are lit alike.
+    v *= 0.72 + 0.5 * fract(seed * 13.7);
     if (style == 1) {
       // Blinds, lowered part of the way.
       float lowered = 0.35 + 0.65 * fract(seed * 7.31);
@@ -234,7 +238,10 @@ void main() {
     else if (grad == 2) g = mix(1.0, k, vCorner.x);
     else if (grad == 3) g = mix(k, 1.0, 1.0 - abs(vCorner.x * 2.0 - 1.0));
     else if (grad == 4) g = mix(k, 1.0, 1.0 - abs(vCorner.y * 2.0 - 1.0));
-    vec3 c = vTint.rgb * g * mix(vec3(1.0), sceneLight(), vTint.a) + vEmis.rgb;
+    // Fades change the coverage instead: cables that vanish into the dark above.
+    else if (grad == 5) cov *= mix(k, 1.0, vCorner.y);
+    else if (grad == 6) cov *= mix(1.0, k, vCorner.x);
+    vec3 c = vTint.rgb * g * mix(vec3(1.0), sceneLight() / max(uAmbient.rgb, vec3(0.04)), vTint.a) + vEmis.rgb;
     c = mix(c, uFogColor, uKit.w);
     o = vec4(c, 1.0) * cov;
   } else {

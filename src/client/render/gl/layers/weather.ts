@@ -23,8 +23,9 @@
  * Also owns `env.wind` (slow seeded gusts, stronger in rain and snow).
  *
  * Cost: rain/snow 5 draw calls (far + fog in BACK, mid in FX, mist + near in
- * FRONT), fog 5, clear 3; <= 1500 instances on high, <= 620 on low; fog is one
- * blended quad clipped to where it has density.
+ * FRONT), fog 5, clear 3; <= 1710 instances on high, <= 680 on low (1140 / 504
+ * at 1280x720); fog is one blended quad clipped to where it has density, and
+ * the mist in front thins out on the street line so the laser keeps its red.
  */
 import { STREET_Y } from "@/game/constants";
 import type { Level, Weather as WeatherKind } from "@/game/level";
@@ -45,7 +46,9 @@ const STRIDE = 12;
 const NOISE_UNIT = 1;
 /** Screen tile margin in CSS px: instances wrap this far outside the view. */
 const MARGIN = 150;
-const MAX_STREAK = 132;
+const MAX_STREAK = 104;
+/** Streak length (CSS px) up to which rain keeps its full brightness; longer ones spread the same light thinner. */
+const FULL_STREAK = 44;
 /** Camera jumps larger than this in one frame are teleports (respawn, restart), not motion. */
 const TELEPORT = 620;
 const REF_AREA = 1280 * 720;
@@ -56,16 +59,17 @@ const RAIN = new Float32Array([
   0.95, 0.8, 1250, 0.033, 1.05, 0.9, 1400, 0.033, 1.16, 1, 1560, 0.033,
   1.5, 1.2, 2000, 0.038, 1.8, 1.35, 2350, 0.04, 2.2, 1.5, 2700, 0.042,
 ]);
+/** Snow barely streaks: a short shutter, or flakes turn into dashes when the camera is fast. */
 const SNOW = new Float32Array([
-  0.5, 0.45, 62, 0.011, 0.6, 0.5, 76, 0.011, 0.72, 0.55, 92, 0.011,
-  0.95, 0.8, 128, 0.011, 1.05, 0.9, 150, 0.011, 1.15, 1, 172, 0.011,
-  1.5, 1.2, 225, 0.011, 1.8, 1.4, 265, 0.011, 2.5, 1.7, 320, 0.011,
+  0.5, 0.45, 62, 0.003, 0.6, 0.5, 76, 0.003, 0.72, 0.55, 92, 0.003,
+  0.95, 0.8, 128, 0.0035, 1.05, 0.9, 150, 0.0035, 1.15, 1, 172, 0.0035,
+  1.5, 1.2, 225, 0.0045, 1.8, 1.4, 265, 0.005, 2.5, 1.7, 320, 0.005,
 ]);
 /** Motes barely fall; group 5 holds the embers, which rise. */
 const MOTES = new Float32Array([
-  0.6, 0.3, 7, 0.008, 0.7, 0.35, -5, 0.008, 0.8, 0.4, 10, 0.008,
-  0.95, 0.5, 9, 0.008, 1.05, 0.55, -7, 0.008, 1.1, 0.6, -44, 0.008,
-  1.5, 0.7, 12, 0.008, 1.8, 0.8, -9, 0.008, 2.3, 0.9, 14, 0.008,
+  0.6, 0.3, 7, 0.0012, 0.7, 0.35, -5, 0.0012, 0.8, 0.4, 10, 0.0012,
+  0.95, 0.5, 9, 0.0012, 1.05, 0.55, -7, 0.0012, 1.1, 0.6, -44, 0.002,
+  1.5, 0.7, 12, 0.002, 1.8, 0.8, -9, 0.002, 2.3, 0.9, 14, 0.002,
 ]);
 
 /** Wind strength (world units/s) at the middle of a gust cycle. */
@@ -116,7 +120,7 @@ uniform vec4 uColA;
 uniform vec4 uColB;
 /** x = own brightness, y = how much scene light it catches, z = alpha scale, w = radius scale. */
 uniform vec4 uLook;
-/** x = minimum radius (CSS px), y = soft streak ends 0/1. */
+/** x = minimum radius (CSS px), y = soft streak ends 0/1, z = streak length that still has full brightness (0 = any). */
 uniform vec4 uMisc;
 out vec2 vLocal;
 flat out vec4 vColor;
@@ -138,9 +142,12 @@ void main() {
   vFx = vec3(hl, aShape.w, uMisc.y);
   vec2 pos = p - s * 0.5 + d * (c.x * (0.5 * len + r)) + vec2(-d.y, d.x) * (c.y * r);
   vec3 L = sceneLightAt(screenToClip(p).xy * 0.5 + 0.5);
-  vec3 col = mix(uColA.rgb, uColB.rgb, aAnim.w) * (uLook.x + uLook.y * max(L - uAmbient.rgb, 0.0));
+  // Tinted instances (embers) glow by themselves; the rest mostly shows where light reaches it.
+  vec3 col = mix(uColA.rgb, uColB.rgb, aAnim.w) * (uLook.x + 0.9 * aAnim.w + uLook.y * max(L - uAmbient.rgb, 0.0));
   float tw = 1.0 - aAnim.z * (0.5 + 0.5 * sin(t * (1.1 + 2.7 * aSeed.w) + aSeed.z * 43.0));
   float a = aShape.z * uLook.z * tw * (want / r);
+  // A longer streak is the same drop smeared further: it gets fainter, not bigger.
+  if (uMisc.z > 0.0) a *= clamp(uMisc.z / max(len, 1.0), 0.4, 1.0);
   vColor = vec4(col * a, a * (1.0 - uColA.a));
   gl_Position = screenToClip(pos);
 }
@@ -189,6 +196,8 @@ uniform vec4 uScale;
 uniform vec4 uScroll;
 /** x = bank threshold up high, y = at the street, z = extra brightness (lightning), w = world y below which it thins out again. */
 uniform vec4 uBank;
+/** x = how much of it stays on the street line itself (the mist in front must not wash out the laser), y = world y of that line. */
+uniform vec4 uLine;
 void main() {
   float h = clamp((vWorld.y - uProfile.x) * uProfile.y, 0.0, 1.0);
   float n = texture(uNoise, vWorld * uScale.xy + uScroll.xy).r;
@@ -201,6 +210,7 @@ void main() {
   float bank = smoothstep(lo, lo + 0.42, n);
   float a = uFogCol.a * (uProfile.z * sqrt(h) + (1.0 - uProfile.z) * bank * h * (2.0 - h));
   a *= 1.0 - 0.75 * smoothstep(uBank.w, uBank.w + 220.0, vWorld.y);
+  a *= mix(uLine.x, 1.0, smoothstep(0.0, 150.0, uLine.y - vWorld.y));
   vec3 col = uFogCol.rgb * (0.8 + 0.36 * n + uBank.z) + glow;
   fragColor = sceneOut(vec4(col * a, a));
 }
@@ -300,7 +310,7 @@ export class Weather implements Layer {
       // Embers take the colour of the day's window light.
       this.colB = mixHex(theme.windows[0].hex, 0xffb46a, 0.5);
       this.additive = 1;
-      this.ownLight = 0.2;
+      this.ownLight = 0.26;
       this.catchLight = 2.4;
       this.softEnds = 0;
     }
@@ -337,7 +347,7 @@ export class Weather implements Layer {
     const high = this.quality === "high";
     const base = COUNTS[kind];
     // Same density on any screen: instances are spread over the tile, counts follow its area.
-    const area = Math.max(0.45, Math.min(1.5, (this.tileW * this.tileH) / REF_AREA / 1.75));
+    const area = Math.max(0.45, Math.min(high ? 1.5 : 1.35, (this.tileW * this.tileH) / REF_AREA / 1.75));
     let total = 0;
     for (let l = 0; l < 3; l++) {
       this.count[l] = Math.round(base[(high ? 0 : 3) + l] * area);
@@ -364,6 +374,9 @@ export class Weather implements Layer {
         if (kind === "rain") {
           radius = l === 0 ? 0.42 + 0.1 * depth : l === 1 ? 0.6 + 0.14 * depth : 1.25 + 0.6 * depth;
           alpha = l === 0 ? 0.2 + 0.07 * depth : l === 1 ? 0.36 + 0.1 * depth : 0.19 - 0.04 * depth;
+          // Most drops are faint; a few catch the light.
+          const lucky = rng.next();
+          alpha *= 0.5 + 1.05 * lucky * lucky;
         } else if (kind === "snow") {
           // The last few near instances are the big out-of-focus flakes on the fastest group.
           const bokeh = l === 2 && i >= this.count[2] - (high ? 9 : 4);
@@ -533,7 +546,7 @@ export class Weather implements Layer {
     const wind = this.wind;
     const w = v.x1 - v.x0;
 
-    this.splashAcc += (high ? 0.085 : 0.034) * w * f.dt;
+    this.splashAcc += (high ? 0.13 : 0.05) * w * f.dt;
     if (this.splashAcc > 24) this.splashAcc = 24;
     while (this.splashAcc >= 1) {
       this.splashAcc -= 1;
@@ -541,9 +554,9 @@ export class Weather implements Layer {
       const top = this.topAt(level, x);
       if (!(top > v.y0 - 6 && top < v.y1 + 6)) continue;
       sink.emit(ParticleKind.RIPPLE, x, top, 0, 0, 0.32 + Math.random() * 0.2, 7 + Math.random() * 8, color, 1.3);
-      sink.emit(ParticleKind.DROPLET, x, top - 1.5, wind * 0.12 + (Math.random() - 0.5) * 120, -(110 + Math.random() * 130), 0.24 + Math.random() * 0.16, 2.4, color, 1.5);
+      sink.emit(ParticleKind.DROPLET, x, top - 1.5, wind * 0.12 + (Math.random() - 0.5) * 130, -(140 + Math.random() * 150), 0.26 + Math.random() * 0.16, 2.8, color, 1.8);
       if (high && Math.random() < 0.55) {
-        sink.emit(ParticleKind.DROPLET, x, top - 1.5, wind * 0.12 + (Math.random() - 0.5) * 170, -(70 + Math.random() * 110), 0.2 + Math.random() * 0.14, 1.8, color, 1.3);
+        sink.emit(ParticleKind.DROPLET, x, top - 1.5, wind * 0.12 + (Math.random() - 0.5) * 180, -(80 + Math.random() * 120), 0.2 + Math.random() * 0.14, 2, color, 1.5);
       }
     }
 
@@ -603,7 +616,7 @@ export class Weather implements Layer {
       const rain = this.kind === "rain";
       const size = Math.max(0.72, Math.min(1.3, Math.sqrt(this.cssH / 720)));
       prog.u4f("uLook", this.ownLight + (rain ? 1.5 : 0.5) * flash, this.catchLight, 1 + (rain ? 0.9 : 0.2) * flash, size);
-      prog.u4f("uMisc", 0.62 / f.view.dpr, this.softEnds, 0, 0);
+      prog.u4f("uMisc", 0.62 / f.view.dpr, this.softEnds, rain ? FULL_STREAK * size : 0, 0);
     }
     f.st.setBlend(Blend.PREMULT);
     prog.use();
@@ -643,6 +656,7 @@ export class Weather implements Layer {
     prog.u4f("uScale", sax, say, sbx, sby);
     prog.u4f("uScroll", wrap(kx * sax - this.driftA * k + (front ? 0.37 : 0), 1), wrap(ky * say + this.driftY, 1), wrap(kx * sbx - this.driftB * k, 1), wrap(ky * sby - this.driftY * 2.3, 1));
     prog.u4f("uBank", front ? 0.5 : 0.56, front ? 0.22 : 0.16, 0.5 * flash, front ? STREET_Y + 40 : STREET_Y + 400);
+    prog.u4f("uLine", front ? 0.22 : 1, STREET_Y - 4, 0, 0);
     f.st.bindTexture(NOISE_UNIT, noise.handle);
     f.st.setBlend(Blend.PREMULT);
     quad.draw();

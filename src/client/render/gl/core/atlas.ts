@@ -170,6 +170,11 @@ export class Atlas {
   }
 
   /** GPU bytes of the atlas texture. */
+  /** Current texture height in px. Sprite v coordinates are relative to it, so it must not change under baked geometry. */
+  get height(): number {
+    return this.packer.height;
+  }
+
   get bytes(): number {
     return this.tex.bytes;
   }
