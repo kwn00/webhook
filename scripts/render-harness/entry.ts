@@ -17,7 +17,7 @@ import type { Level } from "@/game/level";
 import { InputFeeder, type Trajectory, simulateRun } from "@/game/replay";
 import { type InputEvent, type SimState, createSim, raycast, step } from "@/game/sim";
 import { CameraRig } from "@/client/camera";
-import { Renderer } from "@/client/render";
+import { Canvas2DRenderer as Renderer } from "@/client/render";
 import { ResolutionGovernor } from "@/client/render/governor";
 import type { AimView, GhostView, PlayerView, Quality, RenderFrame } from "@/client/types";
 

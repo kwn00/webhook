@@ -22,7 +22,7 @@ import {
 import type { AudioEngine } from "./audio";
 import { CameraRig } from "./camera";
 import { InputManager, type PressAim } from "./input";
-import { Renderer } from "./render";
+import { type GameRenderer, createRenderer } from "./render";
 import { ResolutionGovernor } from "./render/governor";
 import { getLocalBest } from "./storage";
 import type {
@@ -100,7 +100,7 @@ export class Game {
   phase: GamePhase = "loading";
   level: Level | null = null;
 
-  private readonly renderer: Renderer;
+  private readonly renderer: GameRenderer;
   /** Lowers the render resolution when frames run slow (keeps the sim untouched). */
   private readonly governor = new ResolutionGovernor();
   private readonly rig = new CameraRig();
@@ -152,7 +152,7 @@ export class Game {
     private settings: Settings,
     private readonly audio?: AudioEngine,
   ) {
-    this.renderer = new Renderer(canvas);
+    this.renderer = createRenderer(canvas);
     this.renderer.setQuality(settings.quality);
     this.input = new InputManager(canvas, {
       press: (aim) => this.onPress(aim),
