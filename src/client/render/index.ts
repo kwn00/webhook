@@ -6,11 +6,18 @@
  *   - "canvas2d": Canvas 2D renderer (./canvas2d) — compatibility fallback.
  *
  * A canvas is locked to the first context type requested on it, so the choice
- * is made before any context is created.
+ * is made on a throwaway canvas before the real one is touched.
+ *
+ * Failure modes the caller handles:
+ *   - `createRenderer` throws `RendererInitError`. When `canvasTainted` is
+ *     true the canvas already holds a WebGL context: replace the element with
+ *     a fresh <canvas> and call `createRenderer(fresh, { prefer: "canvas2d" })`.
+ *   - `opts.onFatal()` fires later (WebGL context lost for good): same remedy.
  */
 import type { Level } from "@/game/level";
 import type { FxEvent, Quality, RenderFrame } from "../types";
 import { Canvas2DRenderer } from "./canvas2d";
+import { GLInitError, GLRenderer } from "./gl/renderer";
 
 export type RendererKind = "webgl" | "canvas2d";
 
@@ -32,12 +39,106 @@ export interface GameRenderer {
 }
 
 export interface RendererOptions {
-  /** "auto" (default) uses WebGL2 when it works; "canvas2d" forces the fallback. */
+  /**
+   * "auto" (default) uses WebGL2 when it works and Canvas 2D otherwise;
+   * "webgl" / "canvas2d" force one. With "auto", the page URL can force a
+   * renderer for debugging: `?renderer=gl` or `?renderer=2d`.
+   */
   prefer?: "auto" | RendererKind;
+  /**
+   * WebGL only: the context was lost and did not come back (or could not be
+   * rebuilt). The renderer draws nothing from now on; destroy it, replace the
+   * canvas element and create a "canvas2d" renderer. Called at most once, from
+   * a timer or a context event (never from inside `render`).
+   */
+  onFatal?: () => void;
 }
 
-export function createRenderer(canvas: HTMLCanvasElement, _opts: RendererOptions = {}): GameRenderer {
-  return new Canvas2DRenderer(canvas);
+/** The only error `createRenderer` throws. */
+export class RendererInitError extends Error {
+  constructor(
+    message: string,
+    /** The implementation that failed. */
+    readonly kind: RendererKind,
+    /** True: the canvas now holds a WebGL context and cannot give a 2D one; use a fresh canvas element for the fallback. */
+    readonly canvasTainted: boolean,
+    readonly cause?: unknown,
+  ) {
+    super(message);
+    this.name = "RendererInitError";
+  }
 }
 
-export { Canvas2DRenderer };
+let probed: boolean | null = null;
+
+/**
+ * Can this browser run the WebGL2 renderer? Checked once on a throwaway canvas:
+ * a context, textures of at least 4096 px, and a trivial program that links.
+ */
+export function webglUsable(): boolean {
+  if (probed !== null) return probed;
+  probed = false;
+  if (typeof document === "undefined") return false;
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl) return false;
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    const prog = gl.createProgram();
+    if (vs && fs && prog && (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) >= 4096) {
+      gl.shaderSource(vs, "#version 300 es\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}");
+      gl.shaderSource(fs, "#version 300 es\nprecision highp float;out vec4 c;void main(){c=vec4(1.0);}");
+      gl.compileShader(vs);
+      gl.compileShader(fs);
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      probed = gl.getProgramParameter(prog, gl.LINK_STATUS) === true;
+    }
+    // Free the probe context right away instead of waiting for GC (browsers cap live contexts).
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  } catch {
+    probed = false;
+  }
+  return probed;
+}
+
+/** `?renderer=gl|webgl|2d|canvas2d` in the page URL. */
+function urlOverride(): RendererKind | null {
+  if (typeof window === "undefined" || !window.location) return null;
+  const v = new URLSearchParams(window.location.search).get("renderer");
+  if (v === "gl" || v === "webgl") return "webgl";
+  if (v === "2d" || v === "canvas2d") return "canvas2d";
+  return null;
+}
+
+function create2d(canvas: HTMLCanvasElement): GameRenderer {
+  try {
+    return new Canvas2DRenderer(canvas);
+  } catch (e) {
+    throw new RendererInitError(e instanceof Error ? e.message : String(e), "canvas2d", false, e);
+  }
+}
+
+/**
+ * Create the renderer for `canvas`. Throws `RendererInitError` (see the file
+ * comment for what to do with it). In "auto" mode a browser without usable
+ * WebGL2 gets the Canvas 2D renderer on the same canvas, without an error.
+ */
+export function createRenderer(canvas: HTMLCanvasElement, opts: RendererOptions = {}): GameRenderer {
+  const asked = opts.prefer ?? "auto";
+  // The URL only steers "auto": an explicit choice (e.g. the fallback after a WebGL failure) always wins.
+  const prefer = asked === "auto" ? (urlOverride() ?? "auto") : asked;
+  if (prefer === "canvas2d") return create2d(canvas);
+  if (prefer === "auto" && !webglUsable()) return create2d(canvas);
+  try {
+    return new GLRenderer(canvas, { onFatal: opts.onFatal });
+  } catch (e) {
+    const tainted = !(e instanceof GLInitError) || e.contextCreated;
+    // No context was created, so the canvas can still serve the fallback.
+    if (prefer === "auto" && !tainted) return create2d(canvas);
+    throw new RendererInitError(e instanceof Error ? e.message : String(e), "webgl", tainted, e);
+  }
+}
+
+export { Canvas2DRenderer, GLRenderer };

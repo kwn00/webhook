@@ -97,6 +97,20 @@ scaled/alpha image draws and `'lighter'` compositing (see `render/canvas.ts`).
 World: y grows downward, street at y=1500, buildings extend to y=2200.
 `camera.x/y` is the world point at screen center, `camera.zoom` CSS px per unit.
 
+### WebGL renderer
+
+`createRenderer(canvas, { prefer, onFatal })` returns a `GameRenderer`: the
+WebGL2 renderer (`render/gl`, `kind: "webgl"`) when a probe on a throwaway
+canvas succeeds, else the Canvas 2D one (`kind: "canvas2d"`); `prefer` forces
+either, and with `"auto"` the URL can too (`?renderer=gl|2d`). Both follow the
+API and sizing rules above. It throws `RendererInitError` (`canvasTainted`
+tells whether the canvas now holds a WebGL context and must be replaced before
+falling back), and `onFatal` fires once if the WebGL context is lost and not
+restored within 4 s; a context that does come back is rebuilt transparently.
+The WebGL pipeline (light buffer, HDR scene passes, bloom + composite, overlay)
+is described in `docs/RENDERER.md`; the core API for its layers is
+`src/client/render/gl/README.md`.
+
 ## Audio API (src/client/audio.ts)
 
 ```ts
