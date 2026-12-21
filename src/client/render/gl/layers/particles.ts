@@ -32,6 +32,9 @@ const { SPARK, EMBER, DUST, SHARD, CONFETTI, PIXEL, DROPLET, RIPPLE, STREAK } = 
 const TAU = Math.PI * 2;
 const UP = -Math.PI / 2;
 const R = PLAYER_RADIUS;
+/** Ring burst: half width of the lane kept clear around the runner's flight line, and the cosine of the cone of radial streaks left out around it. */
+const LANE_HALF = 34;
+const LANE_COS = Math.cos(0.6);
 
 /** Short-lived lights: x, y, radius, intensity, life, max life, r, g, b. */
 const FLARES = 16;
@@ -75,6 +78,12 @@ export class Particles implements Layer, ParticleSink {
   private density = 1;
   /** The instance buffer still has to be uploaded this frame. */
   private dirty = false;
+  /**
+   * Gain of the big bursts the runner flies through (ring, checkpoint). Additive light on a pale sky (fog, snow)
+   * reaches white much sooner than on a dark one: at full gain a ring pass there was a white-out some 100 CSS px
+   * wide for a tenth of a second, with the runner inside it.
+   */
+  private burst = 1;
 
   private readonly flares = new Float32Array(FLARES * FLARE_STRIDE);
   private flareNext = 0;
@@ -149,6 +158,7 @@ export class Particles implements Layer, ParticleSink {
     this.cDangerHot = theme.dangerHot.hex;
     this.cDust = mixHex(mixHex(theme.edge.hex, theme.haze.hex, 0.35), 0xffffff, 0.3);
     this.cLine = mixHex(theme.primary.hex, 0xffffff, 0.6);
+    this.burst = theme.weather === "fog" || theme.weather === "snow" ? 0.6 : 1;
     this.pool.clear();
     this.flares.fill(0);
     this.shells = 0;
@@ -300,30 +310,44 @@ export class Particles implements Layer, ParticleSink {
       case "ring": {
         const sp = Math.sqrt(this.pvx * this.pvx + this.pvy * this.pvy);
         const heading = sp > 1 ? Math.atan2(this.pvy, this.pvx) : 0;
+        const hx = Math.cos(heading);
+        const hy = Math.sin(heading);
+        const g = this.burst;
         // Gains are kept moderate on purpose: thirty-odd hot things inside one hoop add up in the bloom, and over a
         // bright sky their sum filled the hoop in to a white ball that hid the runner.
-        this.fan(SPARK, 20, x, y, 0, TAU, 320, 900, 0.5, 2.4, acc, white, 3.2, 50);
-        this.fan(EMBER, 12, x, y, 0, TAU, 40, 220, 0.9, 5, acc, this.cAccentHot, 2.2, 70);
-        // Radial streaks start on the hoop and fly outward.
+        this.fan(SPARK, 20, x, y, 0, TAU, 320, 900, 0.5, 2.4, acc, white, 3.2 * g, 50);
+        this.fan(EMBER, 12, x, y, 0, TAU, 40, 220, 0.9, 5, acc, this.cAccentHot, 2.2 * g, 70);
+        // Radial streaks start on the hoop and fly outward. None go the runner's way: they travel at the runner's
+        // own speed and would cover it for their whole life.
         const n = Math.max(6, Math.round(22 * this.density));
         for (let k = 0; k < n; k++) {
           const a = (k / n) * TAU + Math.random() * 0.25;
           const cs = Math.cos(a);
           const sn = Math.sin(a);
+          if (cs * hx + sn * hy > LANE_COS) continue;
           const v = 520 + Math.random() * 700;
-          this.pool.spawn(STREAK, x + cs * 66, y + sn * 66, cs * v, sn * v, 0.26 + Math.random() * 0.16, 60 + Math.random() * 80, k % 3 === 0 ? white : acc, 1.7);
+          this.pool.spawn(STREAK, x + cs * 66, y + sn * 66, cs * v, sn * v, 0.26 + Math.random() * 0.16, 60 + Math.random() * 80, k % 3 === 0 ? white : acc, 1.7 * g);
         }
-        // The boost itself: streaks thrown ahead of the runner.
-        this.fan(STREAK, 8, x, y, heading, 0.5, 900, 1700, 0.3, 110, acc, white, 1.6, 40);
-        this.ring(x, y, 58, 180, 0.46, acc, 2.3, 4);
-        this.ring(x, y, 40, 116, 0.3, white, 1.5, 2);
+        // The boost itself: streaks thrown ahead of the runner, on both sides of the flight line and fanning out a
+        // little. The lane between them stays empty, so the runner is never behind its own speed lines.
+        const fwd = Math.max(4, Math.round(8 * this.density));
+        for (let k = 0; k < fwd; k++) {
+          const side = k % 2 === 0 ? 1 : -1;
+          const off = side * (LANE_HALF + Math.random() * 36);
+          const a = heading + side * (0.05 + Math.random() * 0.2);
+          const v = 900 + Math.random() * 800;
+          this.pool.spawn(STREAK, x - hy * off, y + hx * off, Math.cos(a) * v, Math.sin(a) * v, 0.18 + Math.random() * 0.12, 80 + Math.random() * 60, k % 4 < 2 ? acc : white, 1.6 * g);
+        }
+        this.ring(x, y, 58, 180, 0.46, acc, 2.3 * g, 4);
+        this.ring(x, y, 40, 116, 0.3, white, 1.5 * g, 2);
         // The burst is rings and streaks, hollow in the middle: the runner flies through its centre and must stay
-        // visible there. Only a small, short pop of light on the spot.
-        this.flash(x, y, 92, 0.15, acc, 0.55);
-        this.flash(x, y, 300, 0.26, acc, 0.6, 0.07, 0);
+        // visible there. Only a small, short pop of light on the spot, and the flare lies across the flight line
+        // (in the hoop's plane), not along it.
+        this.flash(x, y, 92, 0.15, acc, 0.55 * g);
+        this.flash(x, y, 300, 0.26, acc, 0.6 * g, 0.07, heading + Math.PI / 2);
         this.flare(x, y, 440, 2.2, 0.42, acc);
         post.shockwave(x, y, 290, 18, 0.5);
-        post.flash(th.accent, 0.05 + 0.04 * p);
+        post.flash(th.accent, (0.05 + 0.04 * p) * g);
         post.kick(0.002 + 0.003 * p);
         break;
       }
@@ -333,21 +357,22 @@ export class Particles implements Layer, ParticleSink {
         const roof = cp ? cp.spawnY + R + 1 : y + 200;
         // Motes and streaks climb the beam; a sheet of light crosses the roof.
         // (Moderate gains: everything here stacks inside a beam 60 units wide, and the gate's tag must stay readable.)
+        const g = this.burst;
         const n = Math.round(36 * this.density);
         for (let k = 0; k < n; k++) {
           const py = roof - Math.random() * 520;
-          this.pool.spawn(EMBER, x + (Math.random() - 0.5) * 90, py, (Math.random() - 0.5) * 90, -120 - Math.random() * 380, 0.8 + Math.random() * 0.9, 4 + Math.random() * 3, k % 3 === 0 ? prim : acc, 1.9);
+          this.pool.spawn(EMBER, x + (Math.random() - 0.5) * 90, py, (Math.random() - 0.5) * 90, -120 - Math.random() * 380, 0.8 + Math.random() * 0.9, 4 + Math.random() * 3, k % 3 === 0 ? prim : acc, 1.9 * g);
         }
         const s = Math.round(12 * this.density);
         for (let k = 0; k < s; k++) {
-          this.pool.spawn(STREAK, x + (Math.random() - 0.5) * 70, roof - Math.random() * 300, 0, -700 - Math.random() * 800, 0.3 + Math.random() * 0.2, 70 + Math.random() * 90, k % 2 === 0 ? acc : white, 1.5);
+          this.pool.spawn(STREAK, x + (Math.random() - 0.5) * 70, roof - Math.random() * 300, 0, -700 - Math.random() * 800, 0.3 + Math.random() * 0.2, 70 + Math.random() * 90, k % 2 === 0 ? acc : white, 1.5 * g);
         }
-        this.ring(x, roof, 20, 320, 0.6, acc, 1.5, 5, 0.22);
-        this.ring(x, y, 12, 90, 0.34, white, 2, 2.4);
-        this.flash(x, y, 480, 0.34, acc, 0.5, 0.07, UP);
-        this.flash(x, roof, 110, 0.3, acc, 0.6, 0.35, 0);
+        this.ring(x, roof, 20, 320, 0.6, acc, 1.5 * g, 5, 0.22);
+        this.ring(x, y, 12, 90, 0.34, white, 2 * g, 2.4);
+        this.flash(x, y, 480, 0.34, acc, 0.5 * g, 0.07, UP);
+        this.flash(x, roof, 110, 0.3, acc, 0.6 * g, 0.35, 0);
         this.flare(x, y, 480, 1.2, 0.5, acc);
-        post.flash(th.accent, 0.12);
+        post.flash(th.accent, 0.12 * g);
         break;
       }
 

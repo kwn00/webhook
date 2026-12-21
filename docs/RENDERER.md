@@ -127,6 +127,13 @@ is never one colour and never the colour of the street:
   billboards, signs, monorail tracks and crane jibs (the main hook surfaces) is
   the brightest part of those objects.
 - Drones (anchors) are `secondary` and unmistakable; in hook range they pulse.
+  A palette's secondary can sit on the hue of its own air (ice, synth, sunset),
+  so a drone does not rely on colour: it is drawn like the runner, light on
+  dark on anything, with a soft dark pocket behind it, a continuous status hoop
+  never thinner than ~1.4 CSS px under the spinning segments and an eye never
+  smaller than ~2 CSS px. (Measured over 54 phone frames per day, hoop against
+  the sky around it: at least 2.9:1 at the 10th percentile on the palest day,
+  ice in snow, 3.5:1 or more on the others.)
 - Boost rings and checkpoints are `accent`.
 - The street is deadly: one fixed danger red (`#ff2448`) every day; nothing
   else on screen uses that red (see `dangerSafe` above). Fog thins out over
@@ -184,7 +191,10 @@ distortion + radial streaks; checkpoint = gate flash; fall = red glitch;
 finish = fireworks/confetti; landing = dust + light ripple; high speed =
 afterimages. All driven by `FxEvent`s and player state. Bursts are hollow
 (rings, streaks) with moderate gains: the runner flies through their centre
-and must stay visible there. Lightning is told by the sky (lit cloud deck,
+and must stay visible there. A ring burst keeps a lane clear along the
+runner's flight line (no streak is thrown down it, the flare lies across it),
+and on fog and snow days, where additive light over a pale sky reaches white
+much sooner, ring and checkpoint bursts run at 60% gain. Lightning is told by the sky (lit cloud deck,
 bolt) with lit surfaces, skyline and rain answering quietly: exposure +10%,
 scene light about x2, no full-screen flash.
 
@@ -195,7 +205,7 @@ scene light about x2, no full-screen flash.
 | DPR cap | 2 | 1.5 |
 | pixel budget | 2560x1440 | same |
 | scene target | RGBA16F | RGBA8 if needed |
-| bloom | full chain | short chain |
+| bloom | full chain, 13/13/9-tap filters, streak | 4 levels, 5/5/4-tap filters, no streak |
 | light buffer | on | on (cheaper) or ambient only |
 | particles/instances | 100% | ~50% |
 | secondary effects (reflection, foreground, aberration, grain) | on | off |
@@ -203,7 +213,17 @@ scene light about x2, no full-screen flash.
 Targets: <= ~60 draw calls and <= ~1.5 ms of JS per frame on a mid phone;
 GPU texture memory under ~96 MB on desktop sizes, under ~48 MB on phones.
 Measured on the rain day (the heaviest), 844x390 @ DPR 2: 49 draw calls and
-about 0.5 ms JS on high, 40 and 0.3 ms on low; textures 36.5 MB + targets 14.8 MB.
+about 0.4 ms JS on high (textures 36.5 MB + targets 14.8 MB), 40 and 0.3 ms on
+low (28.4 MB + 3.5 MB at the DPR 1 the game gives it).
+
+Where a phone GPU's time goes, in texture samples per output pixel (it cannot
+be timed in the harness, see Testing): the post chain is the largest part,
+about 11 on high (prefilter 3.3, downsamples 1.1, streak 0.5, upsamples 3,
+composite 2 to 4 plus the mirror below the street) and about 5 on low; then
+the air (sky, three skyline planes with their mist, weather fog and mist,
+street haze: 8 to 10, each one to three fetches over most of the screen);
+then the facades (one fetch, about half the screen). `low` renders a quarter
+of the pixels on a phone and spends about half as much on each.
 
 The bloom halo is sized against the world, not the glass: its two lobes are
 nominal on a 720p desktop (camera zoom 0.9) and shrink with the zoom down to
@@ -217,4 +237,9 @@ timing says nothing about real GPUs — judge JS time and draw-call counts).
 Besides run fractions and event marks it has points for the moments that are
 easy to forget: `ready` (idle on the start roof), `title` (the attract
 camera), `storm` (the peak of a lightning strike), `splash`, `zip`.
-See `scripts/render-harness/README.md`.
+`--probe` writes where the runner, drones, rings, collision rects and the
+street are in every shot, so readability can be measured instead of argued
+(contrast of a roof line or a drone against what is behind it); `--robust`
+runs quality switches, a resize storm, level changes, the phases, a real fall
+and respawn and a long run, checking for errors, a lost picture and GPU
+memory creep. See `scripts/render-harness/README.md`.

@@ -66,6 +66,12 @@ const LDR_DITHER = /* glsl */ `
  * The five boxes are then combined with Karis weights (1 / (1 + k * brightness)):
  * one very hot box cannot own the result, which is what makes small hot things
  * shimmer as they cross the pixel grid.
+ *
+ * LITE ('low' quality) is the same idea with 5 fetches: the centre 2x2 box at
+ * half weight plus the four 2x2 boxes around it (together the 4x4 footprint
+ * of a plain box downsample, weighted towards its middle). The bloom chain is
+ * most of what a frame costs a weak GPU, in samples per pixel: on 'low' the
+ * three LITE filters cut it from about 9 to about 5.
  */
 export const PREFILTER_FS = /* glsl */ `
 #include <dither>
@@ -92,6 +98,11 @@ vec3 bright(vec2 uv) {
 float karis(vec3 c) { return 1.0 / (1.0 + uBloom.w * max(c.r, max(c.g, c.b))); }
 void main() {
   vec2 px = uPx;
+#ifdef LITE
+  // 'low': the centre box and the four boxes around it, 5 fetches instead of 13 (see the header of this constant).
+  vec3 c = bright(vUv) * 0.5
+    + (bright(vUv + px * vec2(-1.0, 1.0)) + bright(vUv + px * vec2(1.0, 1.0)) + bright(vUv + px * vec2(-1.0, -1.0)) + bright(vUv + px * vec2(1.0, -1.0))) * 0.125;
+#else
   vec3 a = bright(vUv + px * vec2(-2.0, 2.0));
   vec3 b = bright(vUv + px * vec2(0.0, 2.0));
   vec3 c0 = bright(vUv + px * vec2(2.0, 2.0));
@@ -116,6 +127,7 @@ void main() {
   float w3 = 0.125 * karis(g3);
   float w4 = 0.125 * karis(g4);
   vec3 c = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
+#endif
 #ifndef HDR
   c *= ${LDR_BLOOM_SCALE.toFixed(1)};
 #endif
@@ -129,7 +141,7 @@ void main() {
  * compresses the result where it is bright. Only a large hot area is still
  * bright after several halvings (a thin line or a small core has long been
  * averaged away), so this takes energy out of the wide haze exactly when a
- * big surface would otherwise flood the screen with it.
+ * big surface would otherwise flood the screen with it. LITE: 5 taps.
  */
 export const DOWN_FS = /* glsl */ `
 #include <dither>
@@ -141,10 +153,15 @@ uniform vec2 uPx;
 uniform float uFlood;
 #define TAP(o) texture(uSrc, vUv + uPx * o).rgb
 void main() {
+#ifdef LITE
+  vec3 c = TAP(vec2(0.0)) * 0.5
+    + (TAP(vec2(-1.0, 1.0)) + TAP(vec2(1.0, 1.0)) + TAP(vec2(-1.0, -1.0)) + TAP(vec2(1.0, -1.0))) * 0.125;
+#else
   vec3 c = TAP(vec2(0.0)) * 0.125
     + (TAP(vec2(-2.0, 2.0)) + TAP(vec2(2.0, 2.0)) + TAP(vec2(-2.0, -2.0)) + TAP(vec2(2.0, -2.0))) * 0.03125
     + (TAP(vec2(0.0, 2.0)) + TAP(vec2(-2.0, 0.0)) + TAP(vec2(2.0, 0.0)) + TAP(vec2(0.0, -2.0))) * 0.0625
     + (TAP(vec2(-1.0, 1.0)) + TAP(vec2(1.0, 1.0)) + TAP(vec2(-1.0, -1.0)) + TAP(vec2(1.0, -1.0))) * 0.125;
+#endif
   c /= 1.0 + uFlood * max(c.r, max(c.g, c.b));
   ${LDR_DITHER}
   fragColor = vec4(c, 1.0);
@@ -189,7 +206,7 @@ void main() {
 /**
  * Upsample: 9-tap tent of the smaller level, blended into the larger one by
  * the fixed-function blend (`dst += src * k`). With STREAK the streak target
- * rides along on the last step.
+ * rides along on the last step. LITE: 4 taps.
  */
 export const UP_FS = /* glsl */ `
 #include <dither>
@@ -203,11 +220,18 @@ uniform sampler2D uStreakTex;
 uniform float uStreakK;
 #endif
 void main() {
+#ifdef LITE
+  // Four bilinear taps on the diagonals: nearly the tent below (a little tighter) for 4 fetches instead of 9.
+  vec2 h = uPx * 0.75;
+  vec3 c = (texture(uSrc, vUv + vec2(-h.x, -h.y)).rgb + texture(uSrc, vUv + vec2(h.x, -h.y)).rgb
+    + texture(uSrc, vUv + vec2(-h.x, h.y)).rgb + texture(uSrc, vUv + h).rgb) * 0.25;
+#else
   vec4 d = uPx.xyxy * vec4(1.0, 1.0, -1.0, 0.0);
   vec3 c = texture(uSrc, vUv - d.xy).rgb + texture(uSrc, vUv - d.wy).rgb * 2.0 + texture(uSrc, vUv - d.zy).rgb
     + texture(uSrc, vUv + d.zw).rgb * 2.0 + texture(uSrc, vUv).rgb * 4.0 + texture(uSrc, vUv + d.xw).rgb * 2.0
     + texture(uSrc, vUv + d.zy).rgb + texture(uSrc, vUv + d.wy).rgb * 2.0 + texture(uSrc, vUv + d.xy).rgb;
   c *= 0.0625;
+#endif
 #ifdef STREAK
   c += texture(uStreakTex, vUv).rgb * uStreakK;
 #endif
@@ -223,9 +247,9 @@ void main() {
  *   vibrance, filmic contrast) -> fall pulse -> vignette -> grain -> dither.
  *
  * HIGH adds the mirror, the grain and the noise texture they share. Taps per
- * pixel: 2 in the middle of the screen (scene + bloom), 4 towards the edges
- * (the chromatic split only costs where it shows), 2 more below the street
- * line plus two noise taps.
+ * pixel: 2 over most of the screen (scene + bloom), 4 at its outer edge and
+ * wherever speed, a kick or a shockwave split the channels by a third of a
+ * pixel or more, 4 more below the street line plus two noise taps.
  */
 export const COMPOSITE_FS = /* glsl */ `
 #include <frame>
@@ -320,7 +344,10 @@ void main() {
   float r2 = dot(q, q) * 2.0;
   vec2 ca = q * (r2 * uFx.x + uFx.w) + push * 0.16;
   vec3 scene;
-  if (dot(ca, ca) > 1.5e-9) {
+  // Only where the channels part by a third of a pixel or more: at rest that is the outer edge of the frame
+  // (about a fifth of it), not the four fifths a "not zero" test paid two extra fetches on for nothing visible.
+  vec2 cpx = ca * uTarget.xy;
+  if (dot(cpx, cpx) > 0.1) {
     scene = vec3(textureLod(uScene, uv + ca, 0.0).r, textureLod(uScene, uv, 0.0).g, textureLod(uScene, uv - ca, 0.0).b);
   } else {
     scene = textureLod(uScene, uv, 0.0).rgb;

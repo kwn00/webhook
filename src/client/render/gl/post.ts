@@ -35,7 +35,8 @@
  * lifts the exposure.
  *
  * Draw calls: 13 on 'high' (prefilter, 5 down, streak, 5 up, composite),
- * 8 on 'low' (4 levels, no streak).
+ * 8 on 'low' (4 levels, no streak, and the LITE filters: 5 / 5 / 4 fetches
+ * per pixel instead of 13 / 13 / 9, see post-shaders.ts).
  */
 import { STREET_Y } from "@/game/constants";
 import type { Weather } from "@/game/level";
@@ -359,6 +360,10 @@ export class Post {
   private readonly prefilter: Program;
   private readonly down: Program;
   private readonly up: Program;
+  /** 'low': the same three filters with 5 / 5 / 4 fetches instead of 13 / 13 / 9. */
+  private readonly prefilterLite: Program;
+  private readonly downLite: Program;
+  private readonly upLite: Program;
   private readonly upStreak: Program;
   private readonly streak: Program;
   private readonly compositeHigh: Program;
@@ -406,6 +411,9 @@ export class Post {
     this.prefilter = programs.create("bloom-prefilter", FULLSCREEN_VS, PREFILTER_FS);
     this.down = programs.create("bloom-down", FULLSCREEN_VS, DOWN_FS);
     this.up = programs.create("bloom-up", FULLSCREEN_VS, UP_FS);
+    this.prefilterLite = programs.create("bloom-prefilter-lite", FULLSCREEN_VS, PREFILTER_FS, { LITE: true });
+    this.downLite = programs.create("bloom-down-lite", FULLSCREEN_VS, DOWN_FS, { LITE: true });
+    this.upLite = programs.create("bloom-up-lite", FULLSCREEN_VS, UP_FS, { LITE: true });
     this.upStreak = programs.create("bloom-up-streak", FULLSCREEN_VS, UP_FS, { STREAK: true });
     this.streak = programs.create("bloom-streak", FULLSCREEN_VS, STREAK_FS);
     this.compositeHigh = programs.create("composite", FULLSCREEN_VS, COMPOSITE_FS, { HIGH: true });
@@ -413,6 +421,9 @@ export class Post {
     this.prefilter.sampler("uSrc", 0);
     this.down.sampler("uSrc", 0);
     this.up.sampler("uSrc", 0);
+    this.prefilterLite.sampler("uSrc", 0);
+    this.downLite.sampler("uSrc", 0);
+    this.upLite.sampler("uSrc", 0);
     this.upStreak.sampler("uSrc", 0);
     this.upStreak.sampler("uStreakTex", 1);
     this.streak.sampler("uSrc", 0);
@@ -602,18 +613,21 @@ export class Post {
     const exposure = p.exposure * (1 + p.lightningExposure * bolt);
     const bloomAmount = p.bloomIntensity * (hdr ? 1 : p.bloomBoostLdr / LDR_BLOOM_SCALE) * (1 + 0.45 * this.glory);
 
+    const prefilter = high ? this.prefilter : this.prefilterLite;
+    const down = high ? this.down : this.downLite;
+    const up = high ? this.up : this.upLite;
     st.setBlend(Blend.NONE);
     this.bloom[0].bind();
     st.bindTexture(0, this.scene.tex.handle);
-    this.prefilter.u2f("uPx", 1 / this.width, 1 / this.height);
-    this.prefilter.u4f("uBloom", hdr ? p.bloomThreshold : p.bloomThresholdLdr, Math.max(1e-4, hdr ? p.bloomKnee : Math.min(p.bloomKnee, LDR_KNEE)), exposure, Math.max(0, p.bloomKaris));
+    prefilter.u2f("uPx", 1 / this.width, 1 / this.height);
+    prefilter.u4f("uBloom", hdr ? p.bloomThreshold : p.bloomThresholdLdr, Math.max(1e-4, hdr ? p.bloomKnee : Math.min(p.bloomKnee, LDR_KNEE)), exposure, Math.max(0, p.bloomKaris));
     st.drawFullscreen();
     for (let i = 1; i < n; i++) {
       const src = this.bloom[i - 1];
       this.bloom[i].bind();
       st.bindTexture(0, src.tex.handle);
-      this.down.u2f("uPx", 1 / src.width, 1 / src.height);
-      this.down.u1f("uFlood", this.flood[i]);
+      down.u2f("uPx", 1 / src.width, 1 / src.height);
+      down.u1f("uFlood", this.flood[i]);
       st.drawFullscreen();
     }
 
@@ -642,7 +656,7 @@ export class Post {
         this.upStreak.u2f("uPx", 1 / src.width, 1 / src.height);
         this.upStreak.u1f("uStreakK", p.streak / Math.max(1e-5, bloomAmount * w[1]));
       } else {
-        this.up.u2f("uPx", 1 / src.width, 1 / src.height);
+        up.u2f("uPx", 1 / src.width, 1 / src.height);
       }
       st.drawFullscreen();
     }
@@ -716,6 +730,9 @@ export class Post {
     this.prefilter.dispose();
     this.down.dispose();
     this.up.dispose();
+    this.prefilterLite.dispose();
+    this.downLite.dispose();
+    this.upLite.dispose();
     this.upStreak.dispose();
     this.streak.dispose();
     this.compositeHigh.dispose();

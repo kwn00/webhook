@@ -11,7 +11,7 @@
  * `bench`, `profile` and `pace` hand the renderer the same DPR the game does
  * (device DPR capped at 1 on 'low', 2 on 'high'; see Game.resize).
  */
-import { HOOK_RANGE, STREET_Y, TICK_RATE } from "@/game/constants";
+import { HOOK_RANGE, RING_RADIUS, STREET_Y, TICK_RATE } from "@/game/constants";
 import { planBot, playBot } from "@/game/bot";
 import { getLevel } from "@/game/generator";
 import type { Level } from "@/game/level";
@@ -104,6 +104,29 @@ interface ContextLossResult {
   detail: string;
 }
 
+interface RobustResult {
+  ok: boolean;
+  /** One line per check: "ok   <name>: <detail>" or "FAIL <name>: <detail>". */
+  lines: string[];
+}
+
+/** Where the gameplay-relevant things are on screen (CSS px) in the frame last drawn: input for readability measurements. */
+interface Probe {
+  cssW: number;
+  cssH: number;
+  zoom: number;
+  phase: string;
+  player: { x: number; y: number; hooked: boolean; hookX: number; hookY: number; grounded: boolean };
+  ghosts: { x: number; y: number }[];
+  anchors: { x: number; y: number }[];
+  rings: { x: number; y: number; r: number; used: boolean }[];
+  checkpoints: { x: number }[];
+  /** Collision rects that touch the screen. */
+  solids: { kind: string; x: number; y: number; w: number; h: number }[];
+  streetY: number;
+  finishX: number;
+}
+
 const STEPS_PER_FRAME = 2; // 120 Hz sim, 60 fps rendering
 const MAX_STEPS = 30;
 const MB = 1024 * 1024;
@@ -182,6 +205,8 @@ class Session {
   ];
   /** Set when the WebGL renderer reported a context lost for good. */
   fatal = false;
+  /** The frame last handed to the renderer by a screenshot path (`probe`). */
+  private last: RenderFrame | null = null;
 
   constructor(
     day: string,
@@ -354,7 +379,44 @@ class Session {
   }
 
   render(): void {
-    this.renderer.render(this.frame());
+    this.draw(this.frame());
+  }
+
+  /** Render `f` and remember it for `probe`. */
+  private draw(f: RenderFrame): void {
+    this.last = f;
+    this.renderer.render(f);
+  }
+
+  /** Screen positions (CSS px) of everything a player has to read in the frame last drawn. */
+  probe(): Probe {
+    const f = this.last ?? this.frame();
+    const c = f.camera;
+    const w = this.cssW;
+    const h = this.cssH;
+    const sx = (x: number) => (x - c.x) * c.zoom + w * 0.5 + c.shakeX;
+    const sy = (y: number) => (y - c.y) * c.zoom + h * 0.5 + c.shakeY;
+    const on = (x: number, y: number, m: number) => x > -m && x < w + m && y > -m && y < h + m;
+    const lv = this.level;
+    const p = f.player;
+    return {
+      cssW: w,
+      cssH: h,
+      zoom: c.zoom,
+      phase: f.phase,
+      player: { x: sx(p.x), y: sy(p.y), hooked: p.hooked, hookX: sx(p.hookX), hookY: sy(p.hookY), grounded: p.grounded },
+      ghosts: f.ghosts.filter((g) => g.alpha > 0).map((g) => ({ x: sx(g.x), y: sy(g.y) })),
+      anchors: lv.anchors.map((a) => ({ x: sx(a.x), y: sy(a.y) })).filter((a) => on(a.x, a.y, 0)),
+      rings: lv.rings
+        .map((r, i) => ({ x: sx(r.x), y: sy(r.y), r: RING_RADIUS * c.zoom, used: f.ringsUsed[i] > 0 }))
+        .filter((r) => on(r.x, r.y, 0)),
+      checkpoints: lv.checkpoints.map((k) => ({ x: sx(k.x) })).filter((k) => k.x > 0 && k.x < w),
+      solids: lv.solids
+        .map((s) => ({ kind: s.kind as string, x: sx(s.x), y: sy(s.y), w: s.w * c.zoom, h: s.h * c.zoom }))
+        .filter((s) => s.x < w && s.x + s.w > 0 && s.y < h && s.y + s.h > 0),
+      streetY: sy(STREET_Y),
+      finishX: sx(lv.finishX),
+    };
   }
 
   /** Play to `tick`, rendering the last `warm` frames so trails/particles are live. */
@@ -420,7 +482,7 @@ class Session {
     f.player.ledge = true;
     f.player.hookX = best.x;
     f.player.hookY = best.y;
-    this.renderer.render(f);
+    this.draw(f);
   }
 
   /** Fake a fall splash under the player (bots rarely fall) and render a few frames. */
@@ -688,6 +750,205 @@ class Session {
     };
   }
 
+  /**
+   * Everything a session does to a renderer besides drawing frames, in a row,
+   * on the full scene: quality switches, a resize storm, resolution-scale
+   * changes, level changes there and back, the three phases, a real fall and
+   * respawn, and a long run. After each step: nothing logged, the picture is
+   * back (mean level of the canvas against the first frame) and GPU memory is
+   * where it was.
+   */
+  async robust(otherDay: string, longFrames: number): Promise<RobustResult> {
+    const lines: string[] = [];
+    let ok = true;
+    const gl = this.gl;
+    const note = (name: string, pass: boolean, detail: string) => {
+      lines.push(`${pass ? "ok  " : "FAIL"} ${name}: ${detail}`);
+      if (!pass) ok = false;
+    };
+    const logged = () => {
+      const e = errors.splice(0);
+      return e.length ? ` errors: ${e.join(" | ")}` : "";
+    };
+    const mem = (): [number, number] => {
+      const st = gl?.stats;
+      return st ? [st.textureBytes / MB, st.targetBytes / MB] : [0, 0];
+    };
+    const memText = (m: [number, number]) => `tex ${m[0].toFixed(1)} MB, targets ${m[1].toFixed(1)} MB`;
+    const level = () => Number(fingerprint(this.canvas).split(":")[0]);
+    const close = (a: number, b: number, tol = 0.15) => a > 1 && Math.abs(a - b) <= Math.max(4, b * tol);
+    const same = (a: [number, number], b: [number, number]) => Math.abs(a[0] - b[0]) < 0.05 && Math.abs(a[1] - b[1]) < 0.05;
+    const dt = STEPS_PER_FRAME / TICK_RATE;
+    errors.length = 0;
+
+    this.setQuality("high");
+    this.seek(Math.round(this.ticks * 0.3), 30);
+    const base = this.frame();
+    const draw = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        base.t += dt;
+        this.renderer.render(base);
+      }
+    };
+    draw(2);
+    const lv0 = level();
+    const mem0 = mem();
+    note("baseline", lv0 > 1, `mean level ${lv0.toFixed(1)}, ${memText(mem0)}${logged()}`);
+
+    // Quality: high -> low -> high, three times over, a few frames each.
+    let lvLow = 0;
+    let memLow: [number, number] = [0, 0];
+    for (let i = 0; i < 6; i++) {
+      this.setQuality(i % 2 === 0 ? "low" : "high");
+      draw(3);
+      if (i === 0) {
+        lvLow = level();
+        memLow = mem();
+      }
+    }
+    let lv = level();
+    let e = logged();
+    note("quality high->low->high x3", !e && close(lv, lv0) && close(lvLow, lv0, 0.3) && same(mem(), mem0), `level low ${lvLow.toFixed(1)}, back on high ${lv.toFixed(1)}; low ${memText(memLow)}; high again ${memText(mem())}${e}`);
+
+    // Resize storm: degenerate, huge, portrait and ordinary sizes, back and forth, a frame each.
+    const sizes: [number, number, number][] = [
+      [1, 1, 1],
+      [0, 0, 1],
+      [NaN, 100, 2],
+      [5000, 3000, 3],
+      [390, 844, 3],
+      [2560, 1440, 1],
+      [844, 390, 3],
+      [320, 240, 0.5],
+      [3, 900, 2],
+      [1280, 720, 2],
+      [1920, 1080, 0],
+      [844, 390, 2.625],
+      [7, 5, 16],
+      [3840, 2160, 2],
+    ];
+    let peak = 0;
+    for (let round = 0; round < 3; round++) {
+      for (const [w, h, d] of sizes) {
+        this.renderer.resize(w, h, d);
+        draw(1);
+        peak = Math.max(peak, mem()[1]);
+      }
+    }
+    for (const sc of [0.5, 0.75, 1, 0.6, NaN, 0, 2, 0.9, 1]) {
+      this.renderer.setResolutionScale(sc);
+      draw(1);
+    }
+    this.setQuality("high");
+    draw(3);
+    lv = level();
+    e = logged();
+    note("resize storm (42 sizes, 9 scales)", !e && close(lv, lv0) && same(mem(), mem0), `back at ${lv.toFixed(1)}, ${memText(mem())} (peak targets ${peak.toFixed(1)} MB)${e}`);
+
+    // Level change: another day and back, three times. Memory must not creep.
+    const other = getLevel(otherDay);
+    const osim = createSim(other, true);
+    const oframe: RenderFrame = {
+      ...base,
+      level: other,
+      camera: { x: other.start.x + 260, y: other.start.y - 120, zoom: base.camera.zoom, shakeX: 0, shakeY: 0 },
+      player: { ...base.player, x: other.start.x, y: other.start.y, vx: 0, vy: 0, speed: 0, grounded: true, hooked: false },
+      aim: null,
+      ghosts: [],
+      ringsUsed: osim.ringsUsed,
+      checkpoint: -1,
+      phase: "ready",
+    };
+    let lvOther = 0;
+    let memOther: [number, number] = [0, 0];
+    const creep: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 3; k++) {
+        oframe.t = base.t += dt;
+        this.renderer.render(oframe);
+      }
+      lvOther = level();
+      memOther = mem();
+      draw(3);
+      creep.push(mem()[0].toFixed(1));
+    }
+    lv = level();
+    e = logged();
+    note(`level change to ${otherDay} (${other.palette.id}/${other.weather}) and back x3`, !e && lvOther > 1 && close(lv, lv0) && same(mem(), mem0), `other day level ${lvOther.toFixed(1)}, ${memText(memOther)}; back at ${lv.toFixed(1)}, textures after each round ${creep.join(" / ")} MB${e}`);
+
+    // Phases: ready, running, finished (with its fireworks), and ready again after a restart.
+    this.ready(false);
+    const lvReady = level();
+    this.seek(Math.round(this.ticks * 0.5), 20);
+    const lvRun = level();
+    this.seek(this.ticks + 150, 150);
+    const lvDone = level();
+    const phaseDone = this.frame().phase;
+    this.ready(false);
+    e = logged();
+    note("phases ready / running / finished / ready", !e && lvReady > 1 && lvRun > 1 && lvDone > 1 && phaseDone === "finished", `levels ${lvReady.toFixed(1)} / ${lvRun.toFixed(1)} / ${lvDone.toFixed(1)} (phase "${phaseDone}")${e}`);
+
+    // A real fall and respawn: the bot's inputs stop mid-air, the runner drops to the street and comes back.
+    let fell = "no fall found";
+    let lvFall = 0;
+    let lvBack = 0;
+    for (let cut = Math.round(this.ticks * 0.2); cut < this.ticks * 0.8 && lvFall === 0; cut += 37) {
+      this.restart();
+      const s = this.sim;
+      this.feeder = new InputFeeder(this.events.filter((ev) => ev.tick < cut));
+      while (s.tick < cut) this.advance();
+      if (s.hooked || s.grounded) continue;
+      let frames = 0;
+      while (s.respawnTimer === 0 && frames < 300 && !s.finished) {
+        this.advance();
+        if (frames++ % 4 === 0) this.render();
+      }
+      if (s.respawnTimer === 0) continue;
+      // Through the freeze, the beam-in and half a second after it.
+      let n = 0;
+      while (s.respawnTimer > 0 && n++ < 200) {
+        this.advance();
+        this.render();
+      }
+      lvFall = level();
+      for (let i = 0; i < 30; i++) {
+        this.advance();
+        this.render();
+      }
+      lvBack = level();
+      fell = `inputs cut at tick ${cut}, respawned at tick ${s.tick}`;
+    }
+    this.restart();
+    e = logged();
+    note("fall + respawn", !e && lvFall > 1 && lvBack > 1, `${fell}; level during ${lvFall.toFixed(1)}, after ${lvBack.toFixed(1)}${e}`);
+
+    // A long run: whole bot runs back to back. Memory flat, nothing logged, the picture still there.
+    let texMin = Infinity;
+    let texMax = 0;
+    let tgtMin = Infinity;
+    let tgtMax = 0;
+    let dark = 0;
+    for (let i = 0; i < longFrames; i++) {
+      if (this.sim.finished) this.restart();
+      this.advance();
+      this.render();
+      const m = mem();
+      texMin = Math.min(texMin, m[0]);
+      texMax = Math.max(texMax, m[0]);
+      tgtMin = Math.min(tgtMin, m[1]);
+      tgtMax = Math.max(tgtMax, m[1]);
+      if (i % 250 === 249) {
+        if (!(level() > 1)) dark++;
+        // Let the page breathe so the browser does not think it hung.
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    e = logged();
+    note(`${longFrames} frames of play`, !e && dark === 0 && texMax - texMin < 0.05 && tgtMax - tgtMin < 0.05 && same(mem(), mem0), `textures ${texMin.toFixed(1)}..${texMax.toFixed(1)} MB, targets ${tgtMin.toFixed(1)}..${tgtMax.toFixed(1)} MB, dark samples ${dark}${e}`);
+    if (this.fatal) note("context", false, "onFatal fired");
+    return { ok, lines };
+  }
+
   /** Ticks of notable moments, found by a silent pre-pass. */
   marks(): Record<string, number> {
     const s = createSim(this.level, true);
@@ -789,6 +1050,13 @@ const harness = {
   },
   contextLoss(): Promise<ContextLossResult> {
     return current().contextLoss();
+  },
+  robust(otherDay: string, longFrames: number): Promise<RobustResult> {
+    return current().robust(otherDay, longFrames);
+  },
+  /** Screen positions of the player, hook targets, rings and the street in the frame last drawn (`--probe`). */
+  probe(): Probe {
+    return current().probe();
   },
   /** Errors logged by the page since the last call. */
   takeErrors(): string[] {

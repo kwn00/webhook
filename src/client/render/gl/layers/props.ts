@@ -55,6 +55,13 @@ const SHEET = 1024;
 const MAX_HOLO = 64;
 
 const DRONE_REACH = 200;
+/** Radius of the status ring's arcs in the sprite (props-sprites.ts paints them at 24). */
+const STATUS_R = 24;
+/** The dark pocket behind every drone: radius and strength at its centre. */
+const POCKET_R = 56;
+const POCKET_A = 0.55;
+/** Falloff exponent of the pocket: nearly linear, so it is still a quarter dark at the status hoop. */
+const POCKET_FALLOFF = 1.2;
 const CONE_LEN = 170;
 const CONE_HALF = 50;
 
@@ -594,6 +601,8 @@ export class Props implements Layer {
     const range2 = HOOK_RANGE * HOOK_RANGE;
     const sec = th.secondary.hex;
     const high = this.high;
+    const eyeMin = v.px(2.1);
+    const hoopW = Math.max(1.6, v.px(1.4));
 
     for (let i = lowerBoundX(anchors, v.x0 - 90); i < anchors.length; i++) {
       const a = anchors[i];
@@ -630,6 +639,11 @@ export class Props implements Layer {
       const cy = y + oy;
       const power = hooked ? 1 : inRange ? 0.72 : 0.36;
 
+      // Separation, the runner's recipe: a soft dark pocket first, so the rings and the eye read as light on dark
+      // over a pale sky, fog, the sun or the moon, where the secondary colour alone dissolves into the air
+      // (measured on the ice, sunset and synth days: ring against sky under 2:1 without it).
+      b.mode(1, 0, 0);
+      b.glow(a.x, y, POCKET_R, 0x000000, POCKET_A, POCKET_FALLOFF);
       // Aura.
       b.mode(1, 1, 0);
       b.glow(a.x, y, hooked ? 90 : inRange ? 74 : 52, sec, hooked ? 0.46 : inRange ? 0.4 : 0.26);
@@ -656,14 +670,20 @@ export class Props implements Layer {
 
       // The eye: the point the rope takes.
       const pulse = inRange ? 0.5 + 0.5 * Math.sin(t * 7.5 + i) : 0;
+      // (Never smaller than ~2 CSS px: on a phone the camera is zoomed out to under half a pixel per unit.)
       b.mode(3 + power, 1, 0);
-      b.circle(a.x, y, 3.3 + 0.5 * pulse, sec, 1);
+      b.circle(a.x, y, Math.max(3.3, eyeMin) + 0.5 * pulse, sec, 1);
       b.mode(2, 1, 0);
       b.circle(a.x - 1, y - 1, 1.05, WHITE, 0.9);
 
-      // Status ring: idles slowly; in hook range it spins up, brightens and pulses.
+      // Status ring: idles slowly; in hook range it spins up, brightens and pulses. Under the segments a continuous
+      // hoop at least ~1.4 CSS px wide: the sprite's 2-unit strokes are under a pixel on a phone, and the hoop is
+      // what says "anchor" from across the screen.
       const spin = t * (hooked ? 5.5 : inRange ? 2.3 : 0.5) + i * 1.3;
-      const size = STATUS_SIZE * (1 + (inRange ? 0.05 * Math.sin(t * 7.5 + i) : 0) + bite * 0.25);
+      const grow = 1 + (inRange ? 0.05 * Math.sin(t * 7.5 + i) : 0) + bite * 0.25;
+      const size = STATUS_SIZE * grow;
+      b.mode(1.25 + 1.05 * power, 1, 0);
+      b.ring(a.x, y, STATUS_R * grow, hoopW, sec, 0.5 + 0.3 * power);
       b.mode(0.95 + 1.05 * power, 1, 0);
       b.spriteRot(status, a.x, y, size, size, spin, sec, 0.45 + 0.55 * power);
       if (inRange || hooked) {

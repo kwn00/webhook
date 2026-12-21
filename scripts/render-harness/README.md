@@ -44,6 +44,7 @@ Options:
 | `--throttle <rate>` | 1 | CPU slowdown for bench/profile/pace (CDP `Emulation.setCPUThrottlingRate`) |
 | `--reps <n>` | 1 | repeat bench/profile, keep the best run |
 | `--no-shots` | | skip screenshots |
+| `--probe` | off | next to every screenshot write `<name>.json`: where the runner, ghosts, drones, rings, checkpoints, collision rects and the street are on screen (CSS px), for readability measurements |
 | `--out` | `$TMPDIR/webhook-render-harness` | output directory for PNGs and the bundle |
 
 WebGL only:
@@ -54,8 +55,9 @@ WebGL only:
 | `--gldebug` | check `gl.getError()` after every pass (slow); any error fails the run |
 | `--layers a,b` | draw only these layers: `sky`, `backdrop`, `buildings`, `structures`, `street`, `props`, `actors`, `particles`, `weather`, `foreground` |
 | `--post k=v,...` | override numeric `PostParams` (`src/client/render/gl/post.ts`), e.g. `bloomIntensity=0,vignette=0` |
-| `--context-loss` | lose the context (`WEBGL_lose_context`), call the renderer while it is gone, restore it, check the picture is back and nothing was logged; also writes `<day>_<w>x<h>_restored_gl.png` |
-| `--alloc` | heap-sample 1200 steady-state frames (CDP sampling heap profiler) and report the bytes per frame allocated under the render loop, by function |
+| `--context-loss [n]` | lose the context (`WEBGL_lose_context`), call the renderer while it is gone, restore it, check the picture is back and nothing was logged, `n` times in a row (default 1); also writes `<day>_<w>x<h>_restored_gl.png` |
+| `--alloc` | heap-sample 1200 steady-state frames (`--frames n` for more; CDP sampling heap profiler) and report the bytes per frame allocated under the render loop, by function |
+| `--robust [day]` | on the full scene, in a row: quality high -> low -> high three times, a resize storm (degenerate, huge, portrait sizes) and resolution-scale changes, a level change to `day` (default: the next listed day) and back three times, the phases ready / running / finished, a real fall and respawn (the bot's inputs are cut mid-air), and `--frames n` frames of play (default 3000). After each step nothing may have been logged, the picture must be back and texture / target memory where it was. Use a small viewport (`--sizes 480x270 --dpr 1`): the software GPU is slow and none of this depends on resolution |
 
 Canvas 2D only:
 

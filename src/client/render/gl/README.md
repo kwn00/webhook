@@ -141,6 +141,7 @@ a field; never allocate it per frame.
 | soft wide glows (`glow`, `glowLine`) | 0.3 - 1.2 | additive; alpha does the rest |
 | neon line / tube | 2.3 - 3.2 | hot core, coloured halo from bloom; roof lines 2.6, long hook spans 2.5 |
 | hot core (runner's visor and core, rope, sparks, drone eye) | 3.2 - 5 | blooms hard, reads as white |
+| a dark pocket behind something that must read on any sky (runner, drones) | 1, not additive | `glow(x, y, r, 0x000000, 0.5)` before its light |
 | distant lights, windows | 1 - 1.6 | must not out-shine the play plane |
 
   Large or crowded additive effects add up: a soft glow of 0.6 over a bright
@@ -410,13 +411,15 @@ Layers never import each other. Two shared services cover what they need:
 `rc.quality` / `setQuality(q)`: `low` keeps the composition and halves the
 cost: about half the particles and instances, cheaper shaders (`uClock.w` is
 1 on high, 0 on low), no secondary effects. The core already does its part
-on low: DPR cap 1.5, 4 bloom levels, coarser light buffer, 96 lights, no
+on low: DPR cap 1.5, 4 bloom levels with lighter filters (5 / 5 / 4 fetches
+instead of 13 / 13 / 9) and no streak, coarser light buffer, 96 lights, no
 grain / aberration / reflection.
 
 Budgets (mid phone): about 60 draw calls and 1.5 ms of JS per frame in
 total; texture memory about 48 MB on phones, 96 MB on desktop, targets
-included. The stubs use about 20 draw calls, 12 of them the bloom chain and
-composite.
+included. The ten layers together use about 49 draw calls on the heaviest
+day (rain) on high and 40 on low; 13 and 8 of those are the bloom chain and
+the composite, 2 the light buffer.
 
 ## Context loss
 
@@ -469,7 +472,14 @@ NODE_PATH=$(npm root -g) node scripts/render-harness/run.mjs \
   any error; shader compile errors print the numbered source.
 - `--bench` prints JS ms per frame, draw calls, quads, instances, lights and
   texture / target MB. `--alloc` heap-samples a steady loop and lists what
-  allocated. `--context-loss` loses and restores the context.
+  allocated. `--context-loss 3` loses and restores the context three times.
+  `--robust` runs everything else a session does to a renderer (quality
+  switches, resizes, level changes, phases, a fall, a long run) and checks
+  for errors, a lost picture and memory creep.
+- `--probe` writes `<shot>.json` next to every screenshot: the screen
+  positions of the runner, drones, rings, collision rects and the street.
+  Measure with it when you touch anything a player has to read: a drone or a
+  roof line should stand at 3:1 or more against what is behind it.
 - `--renderer 2d` renders the same moments with the Canvas 2D renderer: use
   it to check that collidable things line up.
 - WebGL runs on a software GPU in the headless browser: pictures are right,

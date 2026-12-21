@@ -28,13 +28,20 @@
  *   --throttle <rate>               CPU slowdown for bench/profile/pace (CDP Emulation.setCPUThrottlingRate)
  *   --reps <n>                      repeat bench/profile n times and keep the best (shared machines are noisy)
  *   --no-shots                      skip screenshots
+ *   --probe                         next to every screenshot write <name>.json: where the player, drones, rings,
+ *                                   collision rects and the street are on screen (CSS px), for readability measurements
  *   --out <dir>                     output directory (default: $TMPDIR/webhook-render-harness)
  * WebGL only:
  *   --ldr                           force the RGBA8 fallback path (no float render targets)
  *   --gldebug                       check gl.getError() after every pass (slow) and fail on any error
  *   --layers sky,props,...          draw only these layers (names: LAYER_NAMES in gl/renderer.ts)
  *   --post key=value,...            override numeric PostParams (gl/post.ts), e.g. bloomIntensity=1.2,vignette=0
- *   --context-loss                  lose and restore the WebGL context, check the picture comes back
+ *   --context-loss [n]              lose and restore the WebGL context n times in a row (default 1), check the
+ *                                   picture comes back each time
+ *   --robust [day]                  quality switches, a resize storm, a level change to `day` (default: the next
+ *                                   listed day) and back, the phases, a fall + respawn and a long run, checking
+ *                                   for logged errors, a lost picture and GPU memory creep after each
+ *   --frames <n>                    frames of the long run in --robust and of the --alloc sample (default 3000 / 1200)
  *   --alloc                         heap-sample 1200 steady-state frames and report what render() allocates
  * Canvas 2D only:
  *   --profile                       per-layer raster cost at 'high' and 'low' (every day and size)
@@ -81,7 +88,12 @@ const throttle = Number(arg("throttle", 1));
 const dprArg = arg("dpr", null);
 const shots = !flag("no-shots");
 const contextLoss = flag("context-loss");
+const contextLossRounds = Math.max(1, Number(arg("context-loss", 1)) || 1);
+const robust = flag("robust");
+const robustDay = arg("robust", true);
+const framesArg = Number(arg("frames", 0)) || 0;
 const alloc = flag("alloc");
+const probe = flag("probe");
 const [atX, atY] = String(arg("at", "0,0")).split(",").map(Number);
 const layerList = arg("layers", null);
 const config = {
@@ -198,6 +210,7 @@ try {
         const file = path.join(out, `${day}_${w}x${h}_${p}_${tagName}.png`);
         await page.screenshot({ path: file });
         console.log("  wrote", file);
+        if (probe) fs.writeFileSync(file.replace(/\.png$/, ".json"), JSON.stringify(await page.evaluate(() => window.harness.probe())));
         await checkErrors(p);
       }
       const cdp = (throttle > 1 && (bench || profile || pace)) || alloc ? await context.newCDPSession(page) : null;
@@ -258,7 +271,7 @@ try {
         await checkErrors("pace");
       }
       if (alloc && cdp) {
-        const FRAMES = 1200;
+        const FRAMES = framesArg || 1200;
         await page.evaluate(([t, q]) => (window.harness.setQuality(q), window.harness.seek(t)), [Math.round(info.ticks * 0.3), quality]);
         // Warm up first: caches fill and the JIT settles, which is not steady state.
         await page.evaluate(() => window.harness.steady(600));
@@ -283,10 +296,20 @@ try {
         );
         await checkErrors("alloc");
       }
+      if (robust) {
+        const other = typeof robustDay === "string" ? robustDay : days[(days.indexOf(day) + 1) % days.length];
+        const r = await page.evaluate(([d, n]) => window.harness.robust(d, n), [other, framesArg || 3000]);
+        for (const line of r.lines) console.log(`  robust ${tag}: ${line}`);
+        if (!r.ok) failures++;
+        await checkErrors("robust");
+      }
       if (contextLoss) {
         await page.evaluate((t) => window.harness.seek(t), Math.round(info.ticks * 0.3));
-        const r = await page.evaluate(() => window.harness.contextLoss());
-        console.log(`  context loss ${tag}: ${r.ok ? "OK" : "FAILED"} - ${r.detail}`);
+        let r = { ok: true, detail: "" };
+        for (let round = 1; round <= contextLossRounds && r.ok; round++) {
+          r = await page.evaluate(() => window.harness.contextLoss());
+          console.log(`  context loss ${tag}${contextLossRounds > 1 ? ` #${round}` : ""}: ${r.ok ? "OK" : "FAILED"} - ${r.detail}`);
+        }
         if (!r.ok) failures++;
         if (r.ok && shots) {
           await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
