@@ -309,19 +309,26 @@ export class Game {
 
   /**
    * Dynamic resolution first; if the lowest resolution is still too slow on "high" for a few
-   * seconds of play, fall back to "low" for the rest of the session.
+   * seconds of play, fall back to "low" for the rest of the session, and from there to the 2D city.
    */
   private govern(rawMs: number): void {
     const measuring = this.phase === "running" && !this.paused && !document.hidden;
     if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
-    if (!measuring || this.autoLow || this.settings.quality !== "high" || !this.governor.struggling) {
+    if (!measuring || !this.governor.struggling) {
       if (measuring) this.struggleMs = 0;
       return;
     }
     this.struggleMs += Math.min(rawMs, 100);
     if (this.struggleMs < AUTO_LOW_AFTER_MS) return;
-    this.autoLow = true;
     this.struggleMs = 0;
+    if (this.quality === "low") {
+      // Last resort: the 2D city, back at full resolution.
+      if (!this.renderer.simplify?.()) return;
+      this.governor.reset(true);
+      this.renderer.setResolutionScale(this.governor.scale);
+      return;
+    }
+    this.autoLow = true;
     this.renderer.setQuality("low");
     this.governor.reset(true);
     this.renderer.setResolutionScale(this.governor.scale);

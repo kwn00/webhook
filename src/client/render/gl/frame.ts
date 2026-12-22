@@ -12,6 +12,7 @@ import type { Programs } from "./core/shader";
 import type { TextCache } from "./core/text";
 import type { Lights } from "./lights";
 import type { Post } from "./post";
+import type { World3 } from "./g3/world";
 import type { GLTheme } from "./theme";
 import type { View } from "./view";
 
@@ -135,6 +136,8 @@ export interface RenderCtx {
   quality: Quality;
   theme: GLTheme;
   level: Level | null;
+  /** The 3D scene when it draws this frame's city, props and bodies: 2D layers then add only light and effects. Null = 2D everything. */
+  world3: World3 | null;
 }
 
 /** RenderCtx plus this frame's values. One object, reused every frame: do not keep per-frame fields. */

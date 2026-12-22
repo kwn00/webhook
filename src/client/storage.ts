@@ -85,9 +85,18 @@ function guessLang(): Settings["lang"] {
   return langs.some((l) => l?.toLowerCase().startsWith("ko")) ? "ko" : "en";
 }
 
+/** Phones and tablets with little memory or few cores start on "low": they would drop to it within seconds anyway. */
+function guessQuality(): Quality {
+  if (typeof navigator === "undefined" || typeof matchMedia === "undefined") return DEFAULT_SETTINGS.quality;
+  if (!matchMedia("(pointer: coarse)").matches) return DEFAULT_SETTINGS.quality;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const cores = navigator.hardwareConcurrency;
+  return (memory !== undefined && memory <= 4) || (cores !== undefined && cores < 6) ? "low" : DEFAULT_SETTINGS.quality;
+}
+
 export function loadSettings(): Settings {
   const raw = readJson(SETTINGS_KEY);
-  const base: Settings = { ...DEFAULT_SETTINGS, lang: guessLang() };
+  const base: Settings = { ...DEFAULT_SETTINGS, lang: guessLang(), quality: guessQuality() };
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Partial<Record<keyof Settings, unknown>>;
   const num = (v: unknown, lo: number, hi: number, d: number) =>

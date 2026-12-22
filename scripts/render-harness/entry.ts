@@ -18,6 +18,7 @@ import type { Level } from "@/game/level";
 import { InputFeeder, type Trajectory, simulateRun } from "@/game/replay";
 import { type FxEvent, type InputEvent, type SimState, createSim, raycast, step } from "@/game/sim";
 import { CameraRig } from "@/client/camera";
+import { loadGfx } from "@/client/render/gl/g3/assets";
 import { Canvas2DRenderer, type GameRenderer, GLRenderer } from "@/client/render";
 import { nextStrike } from "@/client/render/gl/layers/sky";
 import { ResolutionGovernor } from "@/client/render/governor";
@@ -30,6 +31,8 @@ interface RendererConfig {
   ldr: boolean;
   /** WebGL: check gl.getError() after every pass. */
   debug: boolean;
+  /** WebGL: the 2D city only, no 3D assets. */
+  flat: boolean;
   /** WebGL: draw only these layers (null = all). */
   layers: string[] | null;
   /** Camera zoom multiplier; anything but 1 centres the camera on the player (plus the offset). */
@@ -228,6 +231,8 @@ class Session {
       const gl = new GLRenderer(canvas, {
         forceLdr: config.ldr,
         debug: config.debug,
+        flat: config.flat,
+        noFade: true,
         onFatal: () => {
           this.fatal = true;
         },
@@ -984,7 +989,9 @@ function current(): Session {
 }
 
 const harness = {
-  setup(day: string, cssW: number, cssH: number, dpr: number, quality: Quality, config: RendererConfig): SetupInfo {
+  async setup(day: string, cssW: number, cssH: number, dpr: number, quality: Quality, config: RendererConfig): Promise<SetupInfo> {
+    // The renderer starts from the same (cached) download, so it finds the 3D assets there on its first frame.
+    if (config.kind === "gl" && !config.flat) await loadGfx().catch(() => undefined);
     session?.renderer.destroy();
     // A canvas is locked to its first context type: every session gets a fresh one.
     const old = document.getElementById("c") as HTMLCanvasElement;
@@ -1014,6 +1021,11 @@ const harness = {
     const s = current();
     s.seek(tick);
     return s.tick;
+  },
+  /** Draw calls and triangles of the last frame (WebGL). */
+  load(): { draws: number; triangles: number; textureMB: number; targetMB: number } | null {
+    const st = current().gl?.stats;
+    return st ? { draws: st.drawCalls, triangles: Math.round(st.triangles), textureMB: Math.round(st.textureBytes / 1048576), targetMB: Math.round(st.targetBytes / 1048576) } : null;
   },
   splash(): void {
     current().splash();

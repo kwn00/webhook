@@ -158,7 +158,7 @@ function skin(): RigSkin {
 }
 
 export class Actors implements Layer {
-  private readonly player = new Rig(SCARF_NODES, SCARF_SEG, 0, PLAYER_SCALE);
+  readonly player = new Rig(SCARF_NODES, SCARF_SEG, 0, PLAYER_SCALE);
   private readonly rope = new Rope();
   private readonly trail = new Trail(TRAIL_LEN);
   private readonly ghosts: Ghost[] = [];
@@ -398,6 +398,22 @@ export class Actors implements Layer {
     }
   }
 
+  /** 1 -> 0 while the courier beams in. */
+  get spawnGlow(): number {
+    const u = (this.t0 - this.spawnAt) / SPAWN_TIME;
+    return u >= 0 && u < 1 ? 1 - u : 0;
+  }
+
+  /** Pose and colour of a ghost seen this frame. */
+  ghostRig(id: string): { rig: Rig; drawn: boolean; color: number } | null {
+    return this.slot(id);
+  }
+
+  /** 0..1: how visible a ghost at (x, y) is next to the player. */
+  clearance(f: FrameCtx, x: number, y: number): number {
+    return this.clear(f, x, y);
+  }
+
   private updateGhosts(f: FrameCtx, dt: number): void {
     const list = f.frame.ghosts;
     const slots = this.ghosts;
@@ -530,7 +546,11 @@ export class Actors implements Layer {
       s.panel = mixHex(g.color, 0x000000, 0.66);
       s.trim = g.color;
       s.visor = g.colors[GHOST_SCARF_NODES - 1];
-      g.rig.draw(b, s, a, g.colors, 1.35, 0);
+      if (!f.world3) g.rig.draw(b, s, a, g.colors, 1.35, 0);
+      else {
+        b.mode(1.3, 1, 0);
+        g.rig.scarf.draw(b, 4, 1.2, g.colors, a * 0.7, false, 0.4);
+      }
     }
     if (any) b.setProgram(null);
   }
@@ -599,24 +619,29 @@ export class Actors implements Layer {
     const cx = (J[HIP * 2] + J[HEAD * 2]) * 0.5;
     const cy = (J[HIP * 2 + 1] + J[HEAD * 2 + 1]) * 0.5;
     const reach = Math.max(46, hair * 30);
-    b.mode(1, 0, 0);
-    b.glow(cx, cy, reach * 1.15, 0x000000, 0.5);
+    const solid = f.world3;
+    if (!solid) {
+      b.mode(1, 0, 0);
+      b.glow(cx, cy, reach * 1.15, 0x000000, 0.5);
+    }
     // (Kept under the bloom threshold over a bright sky: the pocket takes off what the halo adds, so the light
     // stays a halo and never becomes a white ball when a ring burst or a sign adds to it.)
     b.mode(1, 1, 0);
-    b.glow(cx, cy, reach * 1.7 + 26 * f.speed01, prim, 0.26);
-    b.glow(cx, cy, reach * 0.8, prim, 0.5);
+    b.glow(cx, cy, reach * 1.7 + 26 * f.speed01, prim, solid ? 0.1 : 0.26);
+    if (!solid) b.glow(cx, cy, reach * 0.8, prim, 0.5);
     if (ring >= 0 && ring < 0.4) b.glow(cx, cy, 70, th.accent.hex, 0.34 * (1 - ring / 0.4));
 
     // Rope, from the rope hand; the body is drawn over its end.
-    this.rope.draw(b, t, J[HAF * 2], J[HAF * 2 + 1], p.hooked, p.ledge, p.hookX, p.hookY, hair, prim, th.accent.hex, th.primaryHot.hex);
+    const handX = solid ? solid.hero.palmX : J[HAF * 2];
+    const handY = solid ? solid.hero.palmY : J[HAF * 2 + 1];
+    this.rope.draw(b, t, handX, handY, p.hooked, p.ledge, p.hookX, p.hookY, hair, prim, th.accent.hex, th.primaryHot.hex);
 
     const s = this.skin;
     s.hair = hair;
     // The outline is what reads at phone size: never thinner than ~1.5 CSS px, hot enough to bloom a little.
     s.rimWidth = Math.max(1.5, hair * 1.5);
     s.rimGain = spawning ? RIM_GAIN + 3 * (1 - spawn) : RIM_GAIN;
-    rig.draw(b, s, spawning ? Math.min(1, 0.25 + spawn * 3) : 1, this.scarfColors, 2.4, rig.rope);
+    if (!solid) rig.draw(b, s, spawning ? Math.min(1, 0.25 + spawn * 3) : 1, this.scarfColors, 2.4, rig.rope);
 
     if (spawning) {
       // Beam-in: the body arrives as light and cools into the suit.

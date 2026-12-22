@@ -215,7 +215,11 @@ export class Rig {
   private readonly w = new Float32Array(W_N);
   private readonly pose = new Float32Array(P_N);
   private readonly tmp = new Float32Array(P_N);
-  private readonly L = new Float32Array(JOINT_FLOATS);
+  /** Joints in body space (facing right, y down, before scale, rotation and mirror): the 3D courier is posed from these. */
+  readonly L = new Float32Array(JOINT_FLOATS);
+  /** Body-space y the scale is applied about, and the small lift of a roll on a roof. */
+  pivotY = 0;
+  hop = 0;
   private wLand = 0;
   private runPhase = 0;
   private flipLeft = 0;
@@ -650,6 +654,8 @@ export class Rig {
 
     // ---- local -> world (a roll on a roof is a small hop, so the head clears the surface)
     const hop = grounded && this.flipLeft > 0 ? Math.sin((1 - this.flipLeft / TAU) * Math.PI) * 10 * k : 0;
+    this.pivotY = pivot;
+    this.hop = hop;
     const J = this.J;
     for (let i = 0; i < JOINT_FLOATS; i += 2) {
       const lx = L[i] * sx;

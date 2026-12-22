@@ -540,6 +540,24 @@ export class Post {
     this.link.lightning = bolt > 0 ? (bolt < 1 ? bolt : 1) : 0;
   }
 
+  /** The scene target, for the 3D scene (g3), which resolves into it or draws straight into its texture. */
+  get sceneTexture(): WebGLTexture {
+    return this.scene.tex.handle;
+  }
+
+  get sceneWidth(): number {
+    return this.scene.width;
+  }
+
+  get sceneHeight(): number {
+    return this.scene.height;
+  }
+
+  /** Bind the scene target without clearing it. */
+  bindScene(): void {
+    this.scene.bind();
+  }
+
   /** Bind the scene target and clear it: scene passes draw after this. */
   beginScene(): void {
     this.scene.bind();

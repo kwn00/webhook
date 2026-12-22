@@ -100,6 +100,7 @@ const config = {
   kind,
   ldr: flag("ldr"),
   debug: flag("gldebug"),
+  flat: flag("flat"),
   layers: typeof layerList === "string" ? layerList.split(",") : null,
   zoom: Number(arg("zoom", 1)) || 1,
   atX: atX || 0,
@@ -173,7 +174,14 @@ try {
         failures++;
         console.error("[page]", e.message);
       });
-      await page.setContent(html);
+      // A page with a real origin, so the renderer can fetch /gfx (served straight from public/).
+      await page.route("http://harness.test/**", (route) => {
+        const file = new URL(route.request().url()).pathname;
+        if (file === "/") return route.fulfill({ contentType: "text/html", body: html });
+        const local = path.join(root, "public", path.normalize(file));
+        return fs.existsSync(local) ? route.fulfill({ path: local }) : route.fulfill({ status: 404, body: "" });
+      });
+      await page.goto("http://harness.test/");
       await page.addScriptTag({ path: bundle, type: "module" });
       await page.waitForFunction(() => "harness" in window);
       const info = await page.evaluate(([d, cw, ch, r, q, c]) => window.harness.setup(d, cw, ch, r, q, c), [day, w, h, dpr, quality, config]);
@@ -209,7 +217,7 @@ try {
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const file = path.join(out, `${day}_${w}x${h}_${p}_${tagName}.png`);
         await page.screenshot({ path: file });
-        console.log("  wrote", file);
+        console.log("  wrote", file, JSON.stringify(await page.evaluate(() => window.harness.load())));
         if (probe) fs.writeFileSync(file.replace(/\.png$/, ".json"), JSON.stringify(await page.evaluate(() => window.harness.probe())));
         await checkErrors(p);
       }

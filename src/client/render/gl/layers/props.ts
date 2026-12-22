@@ -362,7 +362,7 @@ export class Props implements Layer {
       const usedAt = at[i];
       const u = usedAt === usedAt ? Math.min(1, (t - usedAt) / RING_COLLAPSE) : 0;
       const breath = u > 0 ? 1 : 0.94 + 0.06 * Math.sin(t * 3.1 + i * 1.9);
-      this.holo(HOLO_RING, r.x, r.y, RING_HALF, 0, RING_HALF, th.accent, 1, breath, u, (i * 0.618) % 1, RING_RADIUS);
+      if (!f.world3) this.holo(HOLO_RING, r.x, r.y, RING_HALF, 0, RING_HALF, th.accent, 1, breath, u, (i * 0.618) % 1, RING_RADIUS);
     }
 
     const anchors = level.anchors;
@@ -477,21 +477,7 @@ export class Props implements Layer {
       b.mode(1.2, 1, 0);
       b.glowEllipse(cx, roof - 2, 84 + flash * 50, 13 + flash * 6, c, 0.5 * live + flash * 0.22);
 
-      // Projector: a low dark housing with two prongs and a glowing slot.
-      b.mode(1, 0, 1);
-      const md = th.metalDark.hex;
-      const ml = th.metal.hex;
-      b.quad(cx - 40, roof, cx - 33, roof - 8, cx + 33, roof - 8, cx + 40, roof, md, 1, ml, 1, ml, 1, md, 1);
-      b.rect(cx - 32, roof - 21, 6, 13, md, 1);
-      b.rect(cx + 26, roof - 21, 6, 13, md, 1);
-      b.rect(cx - 32, roof - 21, 6, 1.6, ml, 1);
-      b.rect(cx + 26, roof - 21, 6, 1.6, ml, 1);
-      b.mode(1, 1, 0);
-      b.glowLine(cx - 24, roof - 9, cx + 24, roof - 9, 22, c, 0.45 * live + flash * 0.2);
-      b.mode(3.2, 1, 0);
-      b.line(cx - 24, roof - 9, cx + 24, roof - 9, 2.2, c, 1);
-      b.circle(cx - 29, roof - 22.5, 1.8, c, 1);
-      b.circle(cx + 29, roof - 22.5, 1.8, c, 1);
+      if (!f.world3) this.drawProjector(f, cx, roof, c, live, flash);
 
       // Holo tag floating in the beam.
       const tag = this.cpTags[i];
@@ -508,6 +494,26 @@ export class Props implements Layer {
       b.mode((done ? 1.6 : 2.1) + flash * 0.7, 1, 0);
       b.stamp(tag, cx, ty, 0.5, 0.5, pop, c, flick);
     }
+  }
+
+  /** The gate's base in the 2D city: a low dark housing with two prongs and a glowing slot. */
+  private drawProjector(f: FrameCtx, cx: number, roof: number, c: number, live: number, flash: number): void {
+    const b = f.batch;
+    const th = f.theme;
+    b.mode(1, 0, 1);
+    const md = th.metalDark.hex;
+    const ml = th.metal.hex;
+    b.quad(cx - 40, roof, cx - 33, roof - 8, cx + 33, roof - 8, cx + 40, roof, md, 1, ml, 1, ml, 1, md, 1);
+    b.rect(cx - 32, roof - 21, 6, 13, md, 1);
+    b.rect(cx + 26, roof - 21, 6, 13, md, 1);
+    b.rect(cx - 32, roof - 21, 6, 1.6, ml, 1);
+    b.rect(cx + 26, roof - 21, 6, 1.6, ml, 1);
+    b.mode(1, 1, 0);
+    b.glowLine(cx - 24, roof - 9, cx + 24, roof - 9, 22, c, 0.45 * live + flash * 0.2);
+    b.mode(3.2, 1, 0);
+    b.line(cx - 24, roof - 9, cx + 24, roof - 9, 2.2, c, 1);
+    b.circle(cx - 29, roof - 22.5, 1.8, c, 1);
+    b.circle(cx + 29, roof - 22.5, 1.8, c, 1);
   }
 
   private drawGate(f: FrameCtx): void {
@@ -534,6 +540,14 @@ export class Props implements Layer {
     b.glowLine(fx, top, fx, roof, 40, acc, 0.2 + flash * 0.25);
     b.mode(2.8, 1, 0);
     b.line(fx, top, fx, roof, v.px(2), acc, finished ? 0.5 : 0.95);
+
+    if (f.world3) {
+      if (flash > 0) {
+        b.mode(1.2, 1, 0);
+        b.glow(fx, top + (roof - top) * 0.45, 360, acc, flash * 0.22);
+      }
+      return;
+    }
 
     // Pylons with a neon tube on their inner face and lights running up the outer one.
     const h = roof - top;
@@ -642,15 +656,18 @@ export class Props implements Layer {
       // Separation, the runner's recipe: a soft dark pocket first, so the rings and the eye read as light on dark
       // over a pale sky, fog, the sun or the moon, where the secondary colour alone dissolves into the air
       // (measured on the ice, sunset and synth days: ring against sky under 2:1 without it).
-      b.mode(1, 0, 0);
-      b.glow(a.x, y, POCKET_R, 0x000000, POCKET_A, POCKET_FALLOFF);
+      const solid = f.world3 !== null;
+      if (!solid) {
+        b.mode(1, 0, 0);
+        b.glow(a.x, y, POCKET_R, 0x000000, POCKET_A, POCKET_FALLOFF);
+      }
       // Aura.
       b.mode(1, 1, 0);
-      b.glow(a.x, y, hooked ? 90 : inRange ? 74 : 52, sec, hooked ? 0.46 : inRange ? 0.4 : 0.26);
+      b.glow(a.x, y, hooked ? 90 : inRange ? 74 : 52, sec, (hooked ? 0.46 : inRange ? 0.4 : 0.26) * (solid ? 0.6 : 1));
       if (bite > 0.02) b.glow(a.x, y, 58, this.cLock, 0.45 * bite);
 
       // Rotor discs: a soft blur and a blade edge that flickers as it spins.
-      for (let s = -1; s <= 1; s += 2) {
+      for (let s = -1; s <= 1 && !solid; s += 2) {
         const rx = cx + s * ROTOR_X * ct - ROTOR_Y * st;
         const ry = cy + s * ROTOR_X * st + ROTOR_Y * ct;
         b.mode(1, 1, 0);
@@ -663,10 +680,12 @@ export class Props implements Layer {
       }
 
       // Hull (lit by the scene and by its own neon), then the trim.
-      b.mode(1, 0, 1);
-      b.spriteRot(body, cx, cy, DRONE_W, DRONE_H, tilt);
-      b.mode(1.15 + 1.0 * power + bite * 1.5, 1, 0);
-      b.spriteRot(trim, cx, cy, DRONE_W, DRONE_H, tilt, sec, 1);
+      if (!solid) {
+        b.mode(1, 0, 1);
+        b.spriteRot(body, cx, cy, DRONE_W, DRONE_H, tilt);
+        b.mode(1.15 + 1.0 * power + bite * 1.5, 1, 0);
+        b.spriteRot(trim, cx, cy, DRONE_W, DRONE_H, tilt, sec, 1);
+      }
 
       // The eye: the point the rope takes.
       const pulse = inRange ? 0.5 + 0.5 * Math.sin(t * 7.5 + i) : 0;

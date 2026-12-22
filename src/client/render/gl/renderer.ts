@@ -29,6 +29,8 @@ import { Blend, type Caps, GLState, type Stats } from "./core/context";
 import { FrameBlock } from "./core/frameblock";
 import { Programs } from "./core/shader";
 import { TextCache } from "./core/text";
+import { type GfxAssets, gfxProgress, loadGfx } from "./g3/assets";
+import { World3 } from "./g3/world";
 import { type FrameCtx, type Layer, PASS_NAMES, Pass, type RenderCtx, type Sizes, type Environment, type ParticleSink } from "./frame";
 import { Actors } from "./layers/actors";
 import { Backdrop } from "./layers/backdrop";
@@ -49,6 +51,8 @@ const MAX_DPR_HIGH = 2;
 const MAX_DPR_LOW = 1.5;
 /** Backing store pixel budget (2560 x 1440). */
 const MAX_PIXELS = 2560 * 1440;
+/** The same for the 3D city: every pixel is lit, and edges are multisampled instead. */
+const MAX_PIXELS_3D = 1920 * 1100;
 const MIN_RESOLUTION_SCALE = 0.5;
 const RESTORE_TIMEOUT_MS = 4000;
 /** The shader clock wraps here so float precision stays fine in long sessions. */
@@ -56,6 +60,12 @@ const CLOCK_WRAP = 7200;
 /** Height above the street where `FrameCtx.danger` starts to rise. */
 const DANGER_DIST = 320;
 const MAX_DEBUG_LOGS = 20;
+/** How long the first picture waits for the 3D assets before the 2D city stands in. */
+const ASSET_WAIT_MS = 9000;
+/** Seconds of fade-in once the 3D city is there. */
+const FADE_IN = 0.7;
+/** Layers whose work the 3D scene takes over completely. */
+const REPLACED = new Set<string>(["backdrop", "buildings", "structures", "foreground"]);
 
 /** Layer names in draw order (`setLayerFilter`, harness `--layers`). */
 export const LAYER_NAMES = ["sky", "backdrop", "buildings", "structures", "street", "props", "actors", "particles", "weather", "foreground"] as const;
@@ -72,6 +82,10 @@ export interface GLRendererOptions {
    * at construction and again after every context restore (fresh objects each time).
    */
   layers?: () => Layer[];
+  /** Draw the city with the 2D layers only and never load the 3D assets. */
+  flat?: boolean;
+  /** Show the first 3D picture at once instead of fading in (screenshots). */
+  noFade?: boolean;
 }
 
 /** Thrown by the GLRenderer constructor. */
@@ -111,6 +125,7 @@ class Ctx implements RenderCtx {
   quality: Quality = "high";
   theme: GLTheme = buildGLTheme(DEFAULT_PALETTE, "clear");
   level: Level | null = null;
+  world3: World3 | null = null;
   t = 0;
   dt = 0;
   time = 0;
@@ -138,6 +153,8 @@ class Ctx implements RenderCtx {
   }
 
   dispose(): void {
+    this.world3?.dispose();
+    this.world3 = null;
     this.lights.dispose();
     this.post.dispose();
     this.text.dispose();
@@ -151,6 +168,10 @@ interface Core {
   ctx: Ctx;
   block: FrameBlock;
   layers: Layer[];
+  actors: Actors | null;
+  /** Built once the assets are in; `ctx.world3` is set while it draws. */
+  world: World3 | null;
+  worldFailed: boolean;
 }
 
 export class GLRenderer implements GameRenderer {
@@ -181,6 +202,13 @@ export class GLRenderer implements GameRenderer {
   private debugLogs = 0;
   /** Layers switched off by `setLayerFilter` (by index), or null. */
   private hidden: boolean[] | null = null;
+  private assets: GfxAssets | null = null;
+  private assetsFailed = false;
+  private readonly born = performance.now();
+  /** The 2D city has been on screen: switch to 3D only where the cut does not hurt. */
+  private shown2d = false;
+  /** 0..1 fade from black of the first 3D picture. */
+  private fade = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -206,6 +234,18 @@ export class GLRenderer implements GameRenderer {
       // A canvas whose context is currently lost (e.g. reused after a crash): wait for it like any other loss.
       this.armRestoreTimer();
       return;
+    }
+    if (opts.flat || opts.layers) this.assetsFailed = true;
+    else {
+      loadGfx().then(
+        (a) => {
+          this.assets = a;
+        },
+        (e: unknown) => {
+          this.assetsFailed = true;
+          console.error("[gl] 3D assets could not be loaded, using the 2D city:", e);
+        },
+      );
     }
     try {
       this.build();
@@ -264,6 +304,22 @@ export class GLRenderer implements GameRenderer {
 
   get resolutionScale(): number {
     return this.resScale;
+  }
+
+  simplify(): boolean {
+    const core = this.core;
+    this.assetsFailed = true;
+    if (!core?.ctx.world3) return false;
+    core.ctx.world3 = null;
+    try {
+      core.world?.dispose();
+      core.world = null;
+      if (this.level) this.applyLevel(core, this.level);
+      this.applySize(false);
+    } catch (e) {
+      this.report(e);
+    }
+    return true;
   }
 
   get pixelSize(): { width: number; height: number } {
@@ -349,7 +405,8 @@ export class GLRenderer implements GameRenderer {
           new Foreground(),
         ];
     for (const layer of layers) layer.init(ctx);
-    const core: Core = { ctx, block, layers };
+    const actors = layers.find((l): l is Actors => l instanceof Actors) ?? null;
+    const core: Core = { ctx, block, layers, actors, world: null, worldFailed: actors === null || !ctx.caps.hdr };
     this.core = core;
     this.applyQuality(core);
     this.applySize(true);
@@ -368,6 +425,8 @@ export class GLRenderer implements GameRenderer {
         this.report(e);
       }
     }
+    core.world?.dispose();
+    core.world = core.ctx.world3 = null;
     core.block.dispose();
     core.ctx.dispose();
   }
@@ -378,6 +437,7 @@ export class GLRenderer implements GameRenderer {
     core.ctx.post.setQuality(q);
     core.ctx.lights.setQuality(q);
     for (const layer of core.layers) layer.setQuality?.(q);
+    core.world?.setQuality(q);
   }
 
   private applyLevel(core: Core, level: Level): void {
@@ -401,12 +461,45 @@ export class GLRenderer implements GameRenderer {
       ctx.atlas.reset();
       for (const layer of core.layers) layer.setLevel?.(level, theme);
     }
+    if (core.world) core.world.setLevel(level, theme);
+    if (ctx.world3) ctx.post.params.reflection = 0;
+  }
+
+  /** True when this frame can be drawn; false = keep the screen dark a little longer. */
+  private prepareWorld(core: Core, frame: RenderFrame): boolean {
+    const ctx = core.ctx;
+    if (ctx.world3) return true;
+    if (core.worldFailed || this.assetsFailed) return true;
+    if (!this.assets) {
+      // The title and the start line wait; nobody runs in the dark.
+      if (frame.phase !== "running" && !this.shown2d && performance.now() - this.born < ASSET_WAIT_MS) return false;
+      this.shown2d = true;
+      return true;
+    }
+    if (this.shown2d && frame.phase === "running") return true;
+    try {
+      const world = new World3(ctx, this.assets);
+      core.world = world;
+      world.setQuality(this.quality);
+      if (ctx.level) world.setLevel(ctx.level, ctx.theme);
+      ctx.world3 = world;
+      ctx.post.params.reflection = 0;
+      this.applySize(false);
+      this.fade = this.opts.noFade ? 0 : 1;
+    } catch (e) {
+      console.error("[gl] the 3D scene could not be built, using the 2D city:", e);
+      core.worldFailed = true;
+      core.world?.dispose();
+      core.world = null;
+    }
+    return true;
   }
 
   private applySize(force: boolean): void {
     let d = Math.min(this.dpr, this.quality === "high" ? MAX_DPR_HIGH : MAX_DPR_LOW);
     const area = this.cssW * this.cssH;
-    if (area * d * d > MAX_PIXELS) d = Math.sqrt(MAX_PIXELS / area);
+    const budget = this.core?.ctx.world3 ? MAX_PIXELS_3D : MAX_PIXELS;
+    if (area * d * d > budget) d = Math.sqrt(budget / area);
     d *= this.resScale;
     const w = Math.max(1, Math.round(this.cssW * d));
     const h = Math.max(1, Math.round(this.cssH * d));
@@ -464,6 +557,16 @@ export class GLRenderer implements GameRenderer {
     ctx.alive = alive;
     ctx.danger = alive && p.vy > 0 && height < DANGER_DIST ? (1 - Math.max(0, height) / DANGER_DIST) * Math.min(1, p.vy / 900) : 0;
 
+    if (!this.prepareWorld(core, frame)) {
+      st.bindFramebuffer(null, view.pixelW, view.pixelH);
+      this.gl.clearColor(0.008, 0.01, 0.022, 1);
+      this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+      this.drawLoading(core);
+      return;
+    }
+    const world = ctx.world3;
+    const skip = (i: number): boolean => (hidden !== null && hidden[i]) || (world !== null && REPLACED.has(LAYER_NAMES[i]));
+
     view.setCamera(frame.camera);
     st.stats.beginFrame();
     st.stats.frames++;
@@ -488,19 +591,26 @@ export class GLRenderer implements GameRenderer {
     ctx.lights.beginFrame(view);
 
     for (let i = 0; i < layers.length; i++) {
-      if (!hidden || !hidden[i]) layers[i].update?.(f);
+      if (!skip(i)) layers[i].update?.(f);
     }
+    if (world && core.actors) world.update(f, core.actors);
     for (let i = 0; i < layers.length; i++) {
-      if (!hidden || !hidden[i]) layers[i].light?.(f);
+      if (!skip(i)) layers[i].light?.(f);
     }
     ctx.lights.render(theme.ambient);
     if (debug) this.check(st, "light buffer");
 
-    ctx.post.beginScene();
+    if (world) {
+      world.scene.renderShadows();
+      if (debug) this.check(st, "shadow map");
+      world.scene.beginTarget(ctx.post);
+    } else {
+      ctx.post.beginScene();
+    }
     for (let pass: Pass = Pass.SKY; pass <= Pass.FRONT; pass++) {
       ctx.pass = pass as Pass;
       for (let i = 0; i < layers.length; i++) {
-        if (hidden && hidden[i]) continue;
+        if (skip(i)) continue;
         batch.reset();
         batch.setView(view.world);
         st.setBlend(Blend.PREMULT);
@@ -510,6 +620,12 @@ export class GLRenderer implements GameRenderer {
         batch.flush();
         this.check(st, PASS_NAMES[pass]);
       }
+      if (world && pass === Pass.SKY) {
+        batch.flush();
+        world.scene.draw();
+        world.scene.resolve(ctx.post);
+        if (debug) this.check(st, "3D scene");
+      }
     }
     batch.flush();
 
@@ -518,14 +634,40 @@ export class GLRenderer implements GameRenderer {
 
     ctx.pass = Pass.OVERLAY;
     for (let i = 0; i < layers.length; i++) {
-      if (hidden && hidden[i]) continue;
+      if (skip(i)) continue;
       batch.reset();
       batch.setView(view.screen);
       st.setBlend(Blend.PREMULT);
       layers[i].draw(f, Pass.OVERLAY);
     }
+    if (this.fade > 0) {
+      this.fade = Math.max(0, this.fade - dt / FADE_IN);
+      batch.reset();
+      batch.setView(view.screen);
+      batch.mode(1, 0, 0);
+      batch.rect(0, 0, view.cssW, view.cssH, 0x02030a, this.fade);
+    }
     batch.flush();
     if (debug) this.check(st, "OVERLAY");
+  }
+
+  /** A hairline along the bottom of the dark title screen while the 3D assets arrive. */
+  private drawLoading(core: Core): void {
+    const { batch, st, theme, atlas } = core.ctx;
+    const v = this.view;
+    batch.beginFrame();
+    batch.setTexture(atlas.white.tex);
+    atlas.flush();
+    batch.reset();
+    batch.setView(v.screen);
+    st.setBlend(Blend.PREMULT);
+    const w = Math.min(260, v.cssW * 0.5);
+    const x = (v.cssW - w) / 2;
+    const y = v.cssH - 26;
+    batch.mode(1, 0, 0);
+    batch.rect(x, y, w, 2, 0xffffff, 0.12);
+    batch.rect(x, y, w * gfxProgress(), 2, theme.primary.hex, 0.95);
+    batch.flush();
   }
 
   private check(st: GLState, where: string): void {

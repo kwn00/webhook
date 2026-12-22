@@ -30,6 +30,8 @@ export interface GameRenderer {
   /** Dynamic resolution (0.5..1) on top of `resize`; driven by the frame-time governor. */
   setResolutionScale(scale: number): void;
   readonly resolutionScale: number;
+  /** Too slow even on "low" at the lowest resolution: give up the 3D city for the 2D one. True when that changed anything. */
+  simplify?(): boolean;
   /** Backing store size in device px. */
   readonly pixelSize: { width: number; height: number };
   /** Cosmetic sim event (particles, flashes, animation triggers). */

@@ -4,16 +4,18 @@
  * counted draw calls. Everything in `gl/` goes through one `GLState`, so
  * redundant state changes are dropped and `Stats` stays truthful.
  *
- * Conventions the whole renderer relies on (set once in the constructor and
- * never changed): no depth test, no culling, premultiplied-alpha uploads for
- * canvas sources, UNPACK_ALIGNMENT 1.
+ * Conventions the whole renderer relies on: no depth test and no culling (the
+ * 3D scene in g3 enables both for its own passes and restores them),
+ * premultiplied-alpha uploads for canvas sources, UNPACK_ALIGNMENT 1.
  */
 
 /** Texture unit reserved for the light buffer (bound once per frame, see lights.ts). */
 export const LIGHT_UNIT = 7;
 /** Uniform block binding point of the `Frame` block (chunk `frame`). */
 export const FRAME_BINDING = 0;
-const UNITS = 8;
+/** Units 0-7: 2D renderer (sampler2D). Units 8-15: the 3D scene (g3), which may bind other targets there. */
+const UNITS = 16;
+export const FIRST_3D_UNIT = 8;
 
 export const Blend = {
   /** Opaque: blending disabled. */
@@ -47,6 +49,8 @@ export class Stats {
   instances = 0;
   /** Lights that made it into the light buffer this frame. */
   lights = 0;
+  /** Triangles submitted by the 3D scene this frame (all its passes). */
+  triangles = 0;
   /** JS time spent inside the last `render()` call (ms). */
   jsMs = 0;
   /** Live texture memory excluding render targets (bytes, incl. mip chains). */
@@ -61,6 +65,7 @@ export class Stats {
     this.quads = 0;
     this.instances = 0;
     this.lights = 0;
+    this.triangles = 0;
   }
 }
 
@@ -169,6 +174,23 @@ export class GLState {
     gl.bindTexture(gl.TEXTURE_2D, tex);
   }
 
+  /** Bind a texture of any target to a 3D-scene unit (8..15; one target per unit for the unit's lifetime). */
+  bindTarget(unit: number, target: number, tex: WebGLTexture | null): void {
+    if (this.bound[unit] === tex) return;
+    this.editTarget(unit, target, tex);
+  }
+
+  /** Like `bindTarget`, but also leaves the unit active, for uploads and parameter changes. */
+  editTarget(unit: number, target: number, tex: WebGLTexture | null): void {
+    const gl = this.gl;
+    if (this.unit !== unit) {
+      this.unit = unit;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+    }
+    this.bound[unit] = tex;
+    gl.bindTexture(target, tex);
+  }
+
   /**
    * Make unit 0 active with `tex` bound for an upload or parameter change.
    * Use this (never raw `gl.bindTexture`) so the cache stays correct.
@@ -196,7 +218,9 @@ export class GLState {
   /** Forget `tex` everywhere it is bound (call before deleting it). */
   unbindTexture(tex: WebGLTexture): void {
     for (let i = 0; i < UNITS; i++) {
-      if (this.bound[i] === tex) this.bindTexture(i, null);
+      if (this.bound[i] !== tex) continue;
+      if (i < FIRST_3D_UNIT) this.bindTexture(i, null);
+      else this.bound[i] = null; // deleting a texture unbinds it from every target
     }
   }
 
@@ -280,6 +304,16 @@ export class GLState {
     if (this.pending) this.pending.flush();
     this.gl.drawElements(mode, count, this.gl.UNSIGNED_SHORT, offset);
     this.stats.drawCalls++;
+  }
+
+  /** Indexed instanced draw with 32-bit indices (g3 mesh packs). */
+  drawElementsInstanced32(count: number, firstIndex: number, instances: number): void {
+    if (this.pending) this.pending.flush();
+    const gl = this.gl;
+    gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, firstIndex * 4, instances);
+    this.stats.drawCalls++;
+    this.stats.instances += instances;
+    this.stats.triangles += (count / 3) * instances;
   }
 
   drawArraysInstanced(mode: number, first: number, count: number, instances: number): void {

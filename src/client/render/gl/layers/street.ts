@@ -282,7 +282,7 @@ export class Street implements Layer {
     const v = f.view;
     if (v.y1 < STREET_Y - HAZE_H) return;
     this.drawSurface(f);
-    if (v.y1 > STREET_Y) this.drawTraffic(f);
+    if (v.y1 > STREET_Y && !f.world3) this.drawTraffic(f);
     this.drawLaser(f);
   }
 
@@ -294,7 +294,10 @@ export class Street implements Layer {
     if (!prog || !quad || !noise) return;
     const v = f.view;
     const y0 = Math.max(v.y0 - 2, STREET_Y - HAZE_H);
-    prog.u4f("uRect", v.x0 - 8, y0, v.x1 - v.x0 + 16, v.y1 + 2 - y0);
+    // The 3D scene has its own road: only the haze over the line is left to draw.
+    const y1 = f.world3 ? Math.min(v.y1 + 2, STREET_Y) : v.y1 + 2;
+    if (y1 <= y0) return;
+    prog.u4f("uRect", v.x0 - 8, y0, v.x1 - v.x0 + 16, y1 - y0);
     prog.u4f("uAnim", this.pulse(f.t), f.danger, this.wet, this.hazeAmount);
     prog.u4f("uScroll", this.hazeDrift, this.hazeRise, v.camX, this.chevPhase);
     f.st.bindTexture(NOISE_UNIT, noise.handle);
