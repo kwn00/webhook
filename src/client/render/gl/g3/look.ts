@@ -81,8 +81,8 @@ export function defaultLook(): Look {
 }
 
 const WEATHER = {
-  clear: { key: 0.62, rim: 0.85, amb: 0.085, fog: 0.00026, ground: 0.0011, wet: 0.35, rain: 0 },
-  rain: { key: 0.34, rim: 0.5, amb: 0.082, fog: 0.00042, ground: 0.0018, wet: 1, rain: 1 },
+  clear: { key: 0.7, rim: 0.95, amb: 0.08, fog: 0.00026, ground: 0.00075, wet: 0.35, rain: 0 },
+  rain: { key: 0.34, rim: 0.5, amb: 0.082, fog: 0.0004, ground: 0.0014, wet: 1, rain: 1 },
   fog: { key: 0.36, rim: 0.4, amb: 0.12, fog: 0.00085, ground: 0.0034, wet: 0.55, rain: 0 },
   snow: { key: 0.5, rim: 0.6, amb: 0.12, fog: 0.00042, ground: 0.0017, wet: 0.3, rain: 0 },
 } as const;
@@ -99,8 +99,9 @@ export function applyLook(look: Look, theme: GLTheme): void {
   look.sky = at(mix(zenith, moon, 0.35), w.amb, 0.75);
   look.horizon = at(mix(glow, horizon, 0.35), w.amb * 1.15, 0.85);
   look.ground = at(mix(lin3(theme.danger), glow, 0.55), w.amb * 0.75, 0.8);
-  look.fogLow = at(mix(glow, horizon, 0.25), 0.1 + 0.05 * theme.fogDensity, 0.9);
-  look.fogHigh = at(mix(horizon, glow, 0.35), 0.055 + 0.05 * theme.fogDensity, 0.85);
+  // Night air: dark enough that lamps, signs and windows carry the picture, tinted by the day's glow.
+  look.fogLow = at(mix(glow, horizon, 0.3), 0.046 + 0.07 * theme.fogDensity, 0.72);
+  look.fogHigh = at(mix(horizon, glow, 0.3), 0.026 + 0.06 * theme.fogDensity, 0.75);
   look.fogDensity = w.fog;
   look.groundFog = w.ground;
   look.wet = w.wet;

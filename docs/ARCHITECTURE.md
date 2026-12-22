@@ -78,8 +78,9 @@ game.destroy()
 to its first context type, so switching renderers means a fresh canvas. WebGL
 init failure or a context lost for good falls back to Canvas 2D on the spot;
 `settings.compatRenderer` forces the fallback. Quality: the frame-time governor
-lowers the render resolution first; if "high" is still too slow at the lowest
-resolution for a few seconds of play, that session drops to "low".
+lowers the render resolution first; if that is still too slow at the lowest
+resolution for a few seconds of play, that session drops to "low", and from
+there to the 2D city.
 Keyboard (handled by Game): Space/J hold = auto-aim grapple, R restart,
 Q/Backspace respawn, Esc/P -> `callbacks.onPauseRequest()`.
 On finish -> `callbacks.onFinish(result)`; the UI submits `result.inputs`.

@@ -1,6 +1,9 @@
 # Webhook — WebGL2 renderer
 
-The in-game picture is drawn by `src/client/render/gl` (WebGL2). The older
+The in-game picture is drawn by `src/client/render/gl` (WebGL2). City, course and
+courier are 3D geometry: see [RENDERER3D.md](RENDERER3D.md). This document is
+about everything around it (sky, light effects, particles, weather, post) and
+about the 2D city that stands in when 3D is not available. The older
 Canvas 2D renderer (`src/client/render/canvas2d.ts` + its layer files) stays as
 the compatibility fallback. Both implement `GameRenderer`
 (`src/client/render/index.ts`); `createRenderer(canvas, opts)` picks one.
@@ -62,6 +65,7 @@ view.ts         camera -> clip matrices (with parallax), visible world rect,
 theme.ts        GLTheme: palette colours as linear-free float RGB + derived tints
 lights.ts       per-frame light list + light buffer
 post.ts         bloom + composite + screen effects (shockwaves, flash, chroma)
+g3/             the 3D scene (docs/RENDERER3D.md)
 core/           context/state cache, programs + GLSL chunks, textures, render
                 targets, meshes (static + instanced), SpriteBatch, atlas, text
 layers/         one file (plus helpers) per layer, drawn in this order per pass:

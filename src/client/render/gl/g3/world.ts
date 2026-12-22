@@ -86,7 +86,7 @@ export class World3 {
         const h = this.hero.draw;
         h.tint[0] = h.tint[1] = h.tint[2] = 1;
         // Alpha above 1 is the strength of the rim that separates the courier from the city.
-        h.tint[3] = 1.4 + 2.5 * spawn;
+        h.tint[3] = 1.7 + 2.5 * spawn;
         h.glow[0] = c[0];
         h.glow[1] = c[1];
         h.glow[2] = c[2];

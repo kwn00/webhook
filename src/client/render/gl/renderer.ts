@@ -164,6 +164,14 @@ class Ctx implements RenderCtx {
   }
 }
 
+/** What the 3D picture wants from the post chain: its own reflections, less colour wash, less fringing on fine detail. */
+function gradeSolid(p: PostParams): void {
+  p.reflection = 0;
+  p.grade = 0.6;
+  p.chroma = 0.0004;
+  p.chromaSpeed = 0.0026;
+}
+
 interface Core {
   ctx: Ctx;
   block: FrameBlock;
@@ -311,6 +319,7 @@ export class GLRenderer implements GameRenderer {
     this.assetsFailed = true;
     if (!core?.ctx.world3) return false;
     core.ctx.world3 = null;
+    Object.assign(core.ctx.post.params, { grade: 1, chroma: 0.0012, chromaSpeed: 0.004 });
     try {
       core.world?.dispose();
       core.world = null;
@@ -462,7 +471,7 @@ export class GLRenderer implements GameRenderer {
       for (const layer of core.layers) layer.setLevel?.(level, theme);
     }
     if (core.world) core.world.setLevel(level, theme);
-    if (ctx.world3) ctx.post.params.reflection = 0;
+    if (ctx.world3) gradeSolid(ctx.post.params);
   }
 
   /** True when this frame can be drawn; false = keep the screen dark a little longer. */
@@ -483,7 +492,7 @@ export class GLRenderer implements GameRenderer {
       world.setQuality(this.quality);
       if (ctx.level) world.setLevel(ctx.level, ctx.theme);
       ctx.world3 = world;
-      ctx.post.params.reflection = 0;
+      gradeSolid(ctx.post.params);
       this.applySize(false);
       this.fade = this.opts.noFade ? 0 : 1;
     } catch (e) {

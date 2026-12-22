@@ -14,8 +14,9 @@
 ## Stack
 
 Next.js 16 (App Router) on Vercel (functions in `icn1`), Supabase Postgres
-(`ap-northeast-2`). Everything visual and audible is procedural: canvas 2D
-renderer, WebAudio synth music/sfx, no asset files.
+(`ap-northeast-2`). Everything visual and audible is procedural: a WebGL2
+renderer with a 3D city assembled from the daily seed (models and textures are
+made by code in `tools/art`, see `docs/RENDERER3D.md`), WebAudio synth music/sfx.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module map,
 determinism contract, HTTP API and database design.

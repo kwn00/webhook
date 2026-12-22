@@ -17,6 +17,9 @@ canvas, because a canvas is locked to its first context type.
 
 ## Run
 
+The 3D assets are served from `public/gfx` under `http://harness.test/`; `--flat`
+draws the 2D city instead. Every shot prints its draw calls and triangles.
+
 ```sh
 NODE_PATH=$(npm root -g) node scripts/render-harness/run.mjs \
   --renderer gl \

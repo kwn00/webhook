@@ -468,7 +468,7 @@ void main() {
 
   float opacity = 1.0;
 #ifdef SKIN
-  float edge = pow(1.0 - nov, 2.6);
+  float edge = pow(1.0 - nov, 2.2);
   if (vTint.a < 1.0) {
     // Ghost: a hologram of a courier. Its own light, scanlines, a bright contour, partly see-through.
     float scan = 0.72 + 0.28 * sin(world.y * 2.6 - uCam3.w * 7.0);
@@ -481,7 +481,9 @@ void main() {
     emission = vec3(0.0);
   } else {
     // The courier's rim: light from the city behind, strongest from above, in the runner's own colour.
-    color += vGlow.rgb * edge * (vTint.a - 1.0) * (0.75 + 0.45 * upK) * 2.4;
+    // A fill keeps the suit readable in the darkest alley.
+    color = color * 1.15 + albedo * 0.16;
+    color += mix(vGlow.rgb, vec3(1.0), 0.25) * edge * (vTint.a - 1.0) * (0.75 + 0.45 * upK) * 2.6;
   }
 #endif
   color = color + emission;

@@ -355,7 +355,7 @@ function streets(b: StaticBuilder, props: StaticBuilder, c: CityContext, x0: num
     props.put("traffic_light", x + 62, STREET_Y, ROAD_FAR - 14);
   }
   // Street furniture on both pavements.
-  const things: [string, number][] = [["tree", 5], ["bins", 3], ["vending", 4], ["phone_booth", 2], ["kiosk", 3], ["shelter", 2], ["hydrant", 3], ["bollard", 4], ["barrier", 2], ["crowd_a", 6], ["crowd_b", 6], ["crowd_c", 6], ["scooter", 2]];
+  const things: [string, number][] = [["tree", 5], ["bins", 3], ["vending", 4], ["phone_booth", 2], ["kiosk", 3], ["shelter", 2], ["hydrant", 3], ["bollard", 4], ["barrier", 2], ["crowd_a", 4], ["crowd_b", 4], ["crowd_c", 4], ["scooter", 2]];
   let total = 0;
   for (const t of things) total += t[1];
   for (const z of [ROAD_NEAR + 26, ROAD_FAR - 24]) {
