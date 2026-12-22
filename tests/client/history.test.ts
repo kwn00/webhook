@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type History, loadHistory, medalCounts, saveHistory, streakOf, withRun } from "@/client/history";
+import { SIM_VERSION } from "@/game/constants";
 import { addDays } from "@/game/day";
 
 class MemoryStorage {
@@ -32,7 +33,8 @@ describe("record book", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("starts from the local bests of older versions", () => {
-    storage.setItem("webhook:pb:2026-12-20", JSON.stringify({ timeMs: 31_000, inputs: "0,2", splits: [], version: 2 }));
+    storage.setItem("webhook:pb:2026-12-20", JSON.stringify({ timeMs: 31_000, inputs: "0,2", splits: [], version: SIM_VERSION }));
+    storage.setItem("webhook:pb:2026-12-19", JSON.stringify({ timeMs: 30_000, inputs: "0,2", splits: [], version: SIM_VERSION - 1 }));
     storage.setItem("webhook:pb:junk", "{}");
     storage.setItem("webhook:settings", "{}");
     expect(loadHistory()).toEqual({ "2026-12-20": { ms: 31_000, medal: null, live: true } });

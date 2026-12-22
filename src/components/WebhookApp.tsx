@@ -10,8 +10,8 @@ import { Game } from "@/client/game";
 import { type History, loadHistory, saveHistory, withRun } from "@/client/history";
 import { t as translate } from "@/client/i18n";
 import { getIdentity, type Identity, isValidName, setPlayerName } from "@/client/identity";
-import { getLocalBest, loadFlag, loadSettings, type LocalBest, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
-import { nextTarget, rankFor, type Target } from "@/client/target";
+import { getLocalBest, loadDetail, loadFlag, loadSettings, type LocalBest, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
+import { gapTo, nextTarget, paceTarget, playerTarget, rankFor, type Target } from "@/client/target";
 import type { FinishResult, MenuAction, Settings } from "@/client/types";
 import { SIM_VERSION } from "@/game/constants";
 import { FIRST_DAY, SUBMIT_GRACE_MS, addDays, dayNumber, dayStartMs, isSubmittableDay, todayKey } from "@/game/day";
@@ -56,8 +56,8 @@ interface RunOutcome {
 interface Watch {
   name: string;
   inputs: string;
-  /** What to pick when the player wants to race this run; null: it races already (a medal run, the own best). */
-  entry: LeaderboardEntry | null;
+  /** The same run as an opponent. */
+  opponent: Target;
   /** Where to return. */
   back: Screen;
   overlays: OverlayKind[];
@@ -112,7 +112,10 @@ export function WebhookApp() {
   const [screen, setScreen] = useState<Screen>("title");
   const [overlays, setOverlays] = useState<OverlayKind[]>([]);
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
-  const [rivals, setRivals] = useState<LeaderboardEntry[]>([]);
+  /** Ghosts the player added, besides the target. */
+  const [rivals, setRivals] = useState<Target[]>([]);
+  /** The run the player chose to race; it is the target until it is beaten. */
+  const [chosen, setChosen] = useState<Target | null>(null);
   /** The player switched the target ghost off for this city. */
   const [targetOff, setTargetOff] = useState(false);
   const [watch, setWatch] = useState<Watch | null>(null);
@@ -140,7 +143,7 @@ export function WebhookApp() {
   const toastIdRef = useRef(0);
   /** Run submissions in flight (the local-PB sync waits until they are answered). */
   const inFlightRef = useRef(0);
-  /** Attempts so far, per local PB (`day:timeMs`), of the title screen sending it on its own. */
+  /** Attempts so far, per local PB and name, of the title screen sending it on its own. */
   const pbSyncRef = useRef(new Map<string, number>());
   const boardAtRef = useRef(0);
   /** `performance.now()` when the current screen came up. */
@@ -178,8 +181,11 @@ export function WebhookApp() {
   const bestMs = localBest && serverMs !== null ? Math.min(localBest.timeMs, serverMs) : (localBest?.timeMs ?? serverMs);
   const medal = medalFor(bestMs, paces);
   const target = useMemo(
-    () => nextTarget({ entries: top.data?.entries ?? [], paces, bestMs, playerId: identity.playerId, challenge }),
-    [top.data, paces, bestMs, identity.playerId, challenge],
+    () =>
+      chosen && (bestMs === null || gapTo(chosen, bestMs) > 0)
+        ? chosen
+        : nextTarget({ entries: top.data?.entries ?? [], paces, bestMs, playerId: identity.playerId, challenge }),
+    [chosen, top.data, paces, bestMs, identity.playerId, challenge],
   );
   const targetName = target && (target.kind === "pace" ? t(`medal.${target.medal}`) : target.name);
 
@@ -187,12 +193,13 @@ export function WebhookApp() {
   const ghostsAllowed = settings.showGhosts && settings.maxGhosts > 0;
   const picks = useMemo<GhostPick[]>(() => {
     if (!ghostsAllowed) return [];
+    const paceName = (m: Medal) => translate(lang, "medal.pace", { medal: translate(lang, `medal.${m}`) });
     const out: GhostPick[] = [];
-    if (target && !targetOff) out.push(targetPick(target, (m) => translate(lang, "medal.pace", { medal: translate(lang, `medal.${m}`) })));
+    if (target && !targetOff) out.push({ ...ghostPick(target, paceName, TARGET_GHOST_COLOR), target: true });
     for (const r of rivals) {
       if (out.length >= settings.maxGhosts) break;
-      if (out.some((p) => p.playerId === r.playerId)) continue;
-      out.push({ id: `rival:${r.playerId}`, kind: "rival", name: r.name, timeMs: r.timeMs, playerId: r.playerId, color: RIVAL_GHOST_COLORS[out.length % RIVAL_GHOST_COLORS.length] });
+      const pick = ghostPick(r, paceName, RIVAL_GHOST_COLORS[out.length % RIVAL_GHOST_COLORS.length]);
+      if (!out.some((p) => p.id === pick.id || (p.playerId !== undefined && p.playerId === pick.playerId))) out.push(pick);
     }
     return out;
   }, [ghostsAllowed, settings.maxGhosts, target, targetOff, rivals, lang]);
@@ -276,8 +283,8 @@ export function WebhookApp() {
       ui.toast(t("err.ghost"), "error");
       // Un-pick rivals that could not be loaded so their toggle reads "off" (picking again retries).
       // The target stays: it is retried whenever the board refreshes.
-      const gone = new Set(failed.filter((f) => f.kind === "rival").map((f) => f.playerId));
-      if (gone.size > 0) setRivals((rs) => (rs.some((r) => gone.has(r.playerId)) ? rs.filter((r) => !gone.has(r.playerId)) : rs));
+      const gone = new Set(failed.filter((f) => !f.target).map((f) => f.id));
+      if (gone.size > 0) setRivals((rs) => (rs.some((r) => gone.has(r.id)) ? rs.filter((r) => !gone.has(r.id)) : rs));
     },
   });
 
@@ -309,7 +316,9 @@ export function WebhookApp() {
 
   // Behind the title today's gold run is played: it shows what the game is.
   const watching = screen === "watching";
-  const attract = screen === "title" && settings.quality === "high" && !reducedMotion;
+  // Not on a device that turned out to be slow: the menu has to stay smooth.
+  const [fast] = useState(() => (loadDetail() ?? "high") === "high");
+  const attract = screen === "title" && settings.quality === "high" && fast && !reducedMotion;
   const demo = watching ? (watch?.inputs ?? null) : attract ? (paces.find((p) => p.medal === "gold")?.inputs ?? null) : null;
   useEffect(() => {
     if (demo === null) return;
@@ -482,7 +491,7 @@ export function WebhookApp() {
     // Only a settled, current answer: while a refetch or a submission is pending the best may be stale.
     if (!me.data || me.loading || me.error || inFlightRef.current > 0) return;
     if (me.data.timeMs !== null && me.data.timeMs <= localBest.timeMs) return;
-    const key = `${day}:${localBest.timeMs}`;
+    const key = `${day}:${localBest.timeMs}:${identity.name}`;
     const tries = pbSyncRef.current.get(key) ?? 0;
     if (tries >= PB_SYNC_TRIES) return;
     pbSyncRef.current.set(key, tries + 1);
@@ -502,7 +511,10 @@ export function WebhookApp() {
           return;
         }
         pbSyncRef.current.set(key, PB_SYNC_TRIES);
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (res.error === "bad_name") ui.toast(t("err.bad_name"), "error", LONG_TOAST_MS);
+          return;
+        }
         audioRef.current?.ui("submit");
         ui.toast(t("results.rankedToast", { rank: res.rank, total: res.total }), "success");
         noteAccepted(`${res.bestMs}.${res.rank}.${res.total}`);
@@ -580,6 +592,7 @@ export function WebhookApp() {
     setArchive(isArchive);
     setLocalBest(getLocalBest(d));
     setRivals([]);
+    setChosen(null);
     setTargetOff(false);
     setChallengeRef(null);
     setChallenge(null);
@@ -617,11 +630,11 @@ export function WebhookApp() {
 
   // ------------------------------------------------------------------ watching runs
 
-  function startWatch(name: string, inputs: string, entry: LeaderboardEntry | null) {
+  function startWatch(name: string, inputs: string, opponent: Target) {
     const game = gameRef.current;
     if (!game) return;
     ui.click();
-    setWatch({ name, inputs, entry, back: screen === "results" ? "results" : "title", overlays });
+    setWatch({ name, inputs, opponent, back: screen === "results" ? "results" : "title", overlays });
     game.restart();
     audioRef.current?.startMusic(level.seed);
     blurActive();
@@ -631,7 +644,7 @@ export function WebhookApp() {
 
   async function watchEntry(entry: LeaderboardEntry) {
     const run = await loadGhost(day, entry.playerId, entry.timeMs);
-    if (run) startWatch(entry.name, run.inputs, entry);
+    if (run) startWatch(entry.name, run.inputs, playerTarget(entry));
     else ui.toast(t("err.ghost"), "error");
   }
 
@@ -642,10 +655,12 @@ export function WebhookApp() {
   }
 
   function raceWatched() {
-    const entry = watch?.entry;
-    if (entry && !ghostIds.has(entry.playerId)) {
-      // The run on screen is the one the player wants: it goes first, and an older pick makes room.
-      setRivals((rs) => [entry, ...rs.filter((r) => r.playerId !== entry.playerId)]);
+    const o = watch?.opponent;
+    // (One's own best runs along anyway.)
+    if (o && !(o.kind === "player" && o.playerId === identity.playerId)) {
+      setTargetOff(false);
+      if (bestMs === null || gapTo(o, bestMs) > 0) setChosen(o);
+      else setRivals((rs) => [o, ...rs.filter((r) => r.id !== o.id)]);
     }
     setWatch(null);
     play();
@@ -881,10 +896,12 @@ export function WebhookApp() {
 
   function toggleGhost(entry: LeaderboardEntry) {
     ui.click();
+    const pick = playerTarget(entry);
     const isTarget = target !== null && target.kind !== "pace" && target.playerId === entry.playerId;
     if (ghostIds.has(entry.playerId)) {
-      if (isTarget) setTargetOff(true);
-      setRivals((rs) => rs.filter((r) => r.playerId !== entry.playerId));
+      if (isTarget && target === chosen) setChosen(null);
+      else if (isTarget) setTargetOff(true);
+      setRivals((rs) => rs.filter((r) => r.id !== pick.id));
       return;
     }
     if (picks.length >= settings.maxGhosts) {
@@ -892,7 +909,7 @@ export function WebhookApp() {
       return;
     }
     if (isTarget) setTargetOff(false);
-    else setRivals((rs) => [...rs.filter((r) => r.playerId !== entry.playerId), entry]);
+    else setRivals((rs) => [...rs.filter((r) => r.id !== pick.id), pick]);
   }
 
   function updateSettings(next: Settings) {
@@ -918,7 +935,6 @@ export function WebhookApp() {
     "--haze": p.haze,
   } as CSSProperties;
   const inRun = screen === "playing" || screen === "paused" || screen === "finish";
-  const onTitle = screen === "title" && overlay === null;
   const liveDay = rollover?.day ?? today;
   const unranked = archive || !isSubmittableDay(day, serverNow());
   const newMedal = outcome && medalFor(outcome.result.timeMs, paces) !== medalFor(outcome.prevBestMs, paces) && medalFor(outcome.result.timeMs, paces) === medal ? medal : null;
@@ -963,6 +979,21 @@ export function WebhookApp() {
 
         {screen === "title" && (
           <TitleScreen
+            banner={
+              rollover && !rollover.dismissed ? (
+                <Notice
+                  action={{ label: t("banner.load"), onClick: loadToday }}
+                  dismissLabel={t("common.close")}
+                  onDismiss={() => setRollover({ ...rollover, dismissed: true })}
+                >
+                  {t("banner.newCity", { n: dayNumber(rollover.day) })}
+                </Notice>
+              ) : portrait && touch && !portraitDismissed ? (
+                <Notice dismissLabel={t("common.close")} onDismiss={() => setPortraitDismissed(true)}>
+                  {t("banner.portrait")}
+                </Notice>
+              ) : null
+            }
             level={level}
             today={liveDay}
             archive={archive}
@@ -977,7 +1008,7 @@ export function WebhookApp() {
             challenge={challengeOpen ? { data: challenge } : null}
             newCity={rollover !== null}
             onPlay={play}
-            onWatchPace={(pace) => startWatch(t("medal.pace", { medal: t(`medal.${pace.medal}`) }), pace.inputs, null)}
+            onWatchPace={(pace) => startWatch(t("medal.pace", { medal: t(`medal.${pace.medal}`) }), pace.inputs, paceTarget(pace))}
             onCity={openCity}
             onLeaderboard={() => openOverlay("leaderboard")}
             onHowTo={() => openOverlay("howto")}
@@ -1054,23 +1085,7 @@ export function WebhookApp() {
           />
         )}
 
-        <NoticeStack raised={inRun || screen === "watching"} toasts={toasts}>
-          {/* Banners take presses, so they never appear over a run, and wait while a dialog is open. */}
-          {onTitle && rollover && !rollover.dismissed && (
-            <Notice
-              action={{ label: t("banner.load"), onClick: loadToday }}
-              dismissLabel={t("common.close")}
-              onDismiss={() => setRollover({ ...rollover, dismissed: true })}
-            >
-              {t("banner.newCity", { n: dayNumber(rollover.day) })}
-            </Notice>
-          )}
-          {onTitle && portrait && touch && !portraitDismissed && (
-            <Notice dismissLabel={t("common.close")} onDismiss={() => setPortraitDismissed(true)}>
-              {t("banner.portrait")}
-            </Notice>
-          )}
-        </NoticeStack>
+        <NoticeStack raised={inRun || screen === "watching"} toasts={toasts} />
       </div>
     </UiContext>
   );
@@ -1087,16 +1102,16 @@ function isBigFinish(o: RunOutcome, paces: readonly Pace[]): boolean {
   return medalFor(o.result.timeMs, paces) !== null && medalFor(o.prevBestMs, paces) === null;
 }
 
-function targetPick(target: Target, paceName: (medal: Medal) => string): GhostPick {
-  return target.kind === "pace"
-    ? { id: target.id, kind: "pace", name: paceName(target.medal), timeMs: target.timeMs, color: PACE_GHOST_COLOR[target.medal], target: true, inputs: target.inputs }
+/** `color` is for players; medal runs and challengers have their own. */
+function ghostPick(o: Target, paceName: (medal: Medal) => string, color: string): GhostPick {
+  return o.kind === "pace"
+    ? { id: o.id, kind: "pace", name: paceName(o.medal), timeMs: o.timeMs, color: PACE_GHOST_COLOR[o.medal], inputs: o.inputs }
     : {
-        id: target.id,
-        kind: target.kind === "challenge" ? "challenge" : "rival",
-        name: target.name,
-        timeMs: target.timeMs,
-        color: target.kind === "challenge" ? CHALLENGE_GHOST_COLOR : TARGET_GHOST_COLOR,
-        target: true,
-        playerId: target.playerId,
+        id: o.id,
+        kind: o.kind === "challenge" ? "challenge" : "rival",
+        name: o.name,
+        timeMs: o.timeMs,
+        color: o.kind === "challenge" ? CHALLENGE_GHOST_COLOR : color,
+        playerId: o.playerId,
       };
 }

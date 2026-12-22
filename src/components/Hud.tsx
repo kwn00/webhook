@@ -1,7 +1,7 @@
 "use client";
 
 import { type MouseEvent, type PointerEvent, type RefObject, useEffect, useEffectEvent, useRef } from "react";
-import type { Game } from "@/client/game";
+import { type Game, RESUME_MS } from "@/client/game";
 import type { CoachStep } from "@/client/coach";
 import type { MessageKey } from "@/client/i18n";
 import type { Level } from "@/game/level";
@@ -16,9 +16,6 @@ const DELTA_SHOW_MS = 2000;
 const DELTA_FADE_MS = 450;
 /** World units per second -> km/h (1 unit ~ 1 cm). */
 const SPEED_TO_KMH = 0.036;
-
-/** After a pause the run waits this long at most (see HudSnapshot.resumeMs). */
-const RESUME_MS = 1200;
 
 /** What the finish shows before the results open. */
 export interface FinishBanner {

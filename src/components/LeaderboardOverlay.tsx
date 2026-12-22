@@ -144,7 +144,7 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
                 </span>
                 <span className={styles.finishes}>{t(e.finishes === 1 ? "lb.finishes.one" : "lb.finishes", { n: nf.format(e.finishes) })}</span>
                 {here && (
-                  <button type="button" className={styles.ghostBtn} aria-label={t("lb.watch", { name: e.name })} title={t("lb.watch", { name: e.name })} onClick={() => props.onWatch(e)}>
+                  <button type="button" className={`${styles.ghostBtn} ${styles.watch}`} aria-label={t("lb.watch", { name: e.name })} title={t("lb.watch", { name: e.name })} onClick={() => props.onWatch(e)}>
                     <EyeIcon />
                   </button>
                 )}

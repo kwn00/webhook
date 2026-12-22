@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { LeaderboardResponse, MeResponse } from "@/client/api";
 import type { Challenge } from "@/client/challenge";
 import { serverNow } from "@/client/clock";
@@ -16,6 +16,7 @@ import { useUi } from "./UiContext";
 import type { Remote } from "./useRemote";
 
 interface TitleScreenProps {
+  banner: ReactNode;
   level: Level;
   /** Newest city, which may not be the one on screen. */
   today: string;
@@ -52,7 +53,8 @@ export function TitleScreen(props: TitleScreenProps) {
   const swatches = [p.primary, p.secondary, p.accent, ...p.windows.filter((c) => c !== p.primary && c !== p.secondary && c !== p.accent)].slice(0, 5);
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} data-banner={props.banner ? "" : undefined}>
+      {props.banner && <div className={styles.banner}>{props.banner}</div>}
       <div className={styles.hero}>
         <Logo />
         <p className={styles.subtitle}>{t("title.subtitle")}</p>

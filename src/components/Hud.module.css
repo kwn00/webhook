@@ -228,7 +228,6 @@
 }
 
 .finishLabel {
-  --medal: var(--c3);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -239,8 +238,8 @@
   font-size: clamp(20px, 3.4vw, 34px);
   font-weight: 900;
   letter-spacing: 0.06em;
-  color: var(--medal);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--medal) 70%, transparent);
+  color: var(--medal, var(--c3));
+  text-shadow: 0 0 18px color-mix(in srgb, var(--medal, var(--c3)) 70%, transparent);
   animation: finishIn 0.4s 0.18s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 

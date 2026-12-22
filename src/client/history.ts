@@ -3,6 +3,7 @@
  * and on which days a city was finished while it was live. Feeds the streak
  * and the city list; unlike the local bests it never drops old days. SSR-safe.
  */
+import { SIM_VERSION } from "@/game/constants";
 import { addDays, isValidDayKey } from "@/game/day";
 import { MEDALS, type Medal } from "@/game/pace";
 
@@ -36,7 +37,7 @@ function parseRecord(v: unknown): DayRecord | null {
   return { ms: r.ms as number, medal, live: r.live === true };
 }
 
-/** Local bests from before the record book existed. Which were set live is unknown: give the benefit of the doubt. */
+/** Local bests from before the record book existed (of today's courses only). Which were set live is unknown: give the benefit of the doubt. */
 function fromLocalBests(s: Storage): History {
   const out: History = {};
   for (let i = 0; i < s.length; i++) {
@@ -44,7 +45,8 @@ function fromLocalBests(s: Storage): History {
     if (!k?.startsWith(PB_PREFIX)) continue;
     const day = k.slice(PB_PREFIX.length);
     try {
-      const pb = JSON.parse(s.getItem(k) ?? "") as { timeMs?: unknown };
+      const pb = JSON.parse(s.getItem(k) ?? "") as { timeMs?: unknown; version?: unknown };
+      if (pb?.version !== SIM_VERSION) continue;
       const rec = parseRecord({ ms: pb?.timeMs, medal: null, live: true });
       if (rec && isValidDayKey(day)) out[day] = rec;
     } catch {

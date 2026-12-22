@@ -261,6 +261,17 @@
   }
 }
 
+/* No room for a readable name beside everything: the tag and the watch button go. */
+@media (max-width: 350px) {
+  .row[data-here] {
+    grid-template-columns: 28px minmax(0, 1fr) auto 36px;
+  }
+  .tag,
+  .watch {
+    display: none;
+  }
+}
+
 @media (max-height: 460px) {
   .nav {
     margin-bottom: 6px;

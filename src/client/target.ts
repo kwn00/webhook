@@ -31,20 +31,26 @@ export function nextTarget({ entries, paces, bestMs, playerId, challenge }: Targ
   if (bestMs === null) {
     // Nobody to compare with yet: the easiest medal. (The leader would be out of sight after a second.)
     const p = paces[0];
-    return p ? pace(p) : null;
+    return p ? paceTarget(p) : null;
   }
   let best: Target | null = null;
-  for (const p of paces) if (p.timeMs < bestMs && (!best || p.timeMs > best.timeMs)) best = pace(p);
+  for (const p of paces) if (p.timeMs < bestMs && (!best || p.timeMs > best.timeMs)) best = paceTarget(p);
   for (const e of entries) {
     // An equal time was set earlier, so it still ranks above.
     if (e.playerId === playerId || e.timeMs > bestMs) continue;
-    if (!best || e.timeMs >= best.timeMs) best = { kind: "player", id: `player:${e.playerId}`, playerId: e.playerId, name: e.name, timeMs: e.timeMs, rank: e.rank };
+    if (!best || e.timeMs >= best.timeMs) best = playerTarget(e);
   }
   return best;
 }
 
-function pace(p: Pace): Target {
+/** A medal run as the opponent. */
+export function paceTarget(p: Pace): Target {
   return { kind: "pace", id: `pace:${p.medal}`, medal: p.medal, timeMs: p.timeMs, inputs: p.inputs };
+}
+
+/** A leaderboard run as the opponent. */
+export function playerTarget(e: LeaderboardEntry): Target {
+  return { kind: "player", id: `player:${e.playerId}`, playerId: e.playerId, name: e.name, timeMs: e.timeMs, rank: e.rank };
 }
 
 /** How much faster (ms) a time has to be to beat the target: a medal is earned with an equal time, a player has to be beaten. */

@@ -202,17 +202,20 @@ export function saveLocalBest(day: string, best: LocalBest): void {
 
 /** Bump when drawing gets clearly cheaper or dearer: what a device was found too slow for then says nothing any more. */
 const RENDER_COST = "3d-1";
-/** A device is measured afresh after this long (drivers, browsers and batteries change). */
-const DETAIL_DAYS = 14;
+/**
+ * A device is measured afresh after this many days (drivers, browsers and batteries change). Sooner for the 2D
+ * city: a good computer that was busy with something else for a moment ends up there as well.
+ */
+const DETAIL_DAYS: Record<Detail, number> = { high: 14, low: 14, flat: 3, canvas: 3 };
 const DETAILS: readonly Detail[] = ["high", "low", "flat", "canvas"];
 
 /** The detail this device ended up with on an earlier visit, or null when nothing (still) valid is known. */
 export function loadDetail(): Detail | null {
   const v = readJson(DETAIL_KEY) as { detail?: unknown; savedAt?: unknown; cost?: unknown } | null;
   if (!v || v.cost !== RENDER_COST || typeof v.savedAt !== "number") return null;
+  const detail = DETAILS.find((d) => d === v.detail);
   const age = Date.now() - v.savedAt;
-  if (!(age >= 0 && age < DETAIL_DAYS * 86_400_000)) return null;
-  return DETAILS.find((d) => d === v.detail) ?? null;
+  return detail && age >= 0 && age < DETAIL_DAYS[detail] * 86_400_000 ? detail : null;
 }
 
 export function saveDetail(detail: Detail): void {

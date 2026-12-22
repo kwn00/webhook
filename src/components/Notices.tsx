@@ -12,18 +12,15 @@ export interface ToastItem {
 }
 
 interface NoticeStackProps {
-  /** Banners (rollover, orientation hint) above the toasts. */
-  children: ReactNode;
   toasts: ToastItem[];
   /** Sit below the HUD's center column while a run is on screen. */
   raised: boolean;
 }
 
-/** Top-center column for non-blocking banners and transient toasts. */
-export function NoticeStack({ children, toasts, raised }: NoticeStackProps) {
+/** Top-center column of transient toasts. They let every press through. */
+export function NoticeStack({ toasts, raised }: NoticeStackProps) {
   return (
     <div className={styles.stack} data-raised={raised || undefined}>
-      {children}
       <div className={styles.toasts} role="status" aria-live="polite">
         {toasts.map((it) => (
           <div key={it.id} className={styles.toast} data-kind={it.kind}>
@@ -42,6 +39,7 @@ interface NoticeProps {
   onDismiss?: () => void;
 }
 
+/** A banner in the flow of the title screen (it takes presses, so it has no place over a run). */
 export function Notice({ children, action, dismissLabel, onDismiss }: NoticeProps) {
   return (
     <div className={styles.notice} role="status">

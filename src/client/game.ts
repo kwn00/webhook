@@ -237,7 +237,7 @@ export class Game {
     this.reset();
   }
 
-  /** Give up the current attempt and respawn at the last safe roof (touch button). */
+  /** Give up the current attempt and respawn at the last roof passed (touch button). */
   respawn(): void {
     this.onRespawn();
   }

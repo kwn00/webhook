@@ -2,6 +2,7 @@
 
 import { type FormEvent, useId, useState } from "react";
 import { isValidName, NAME_MAX, sanitizeName } from "@/client/identity";
+import { isOffensiveName } from "@/client/wordlist";
 import { Modal } from "./Modal";
 import styles from "./NicknameModal.module.css";
 import { useUi } from "./UiContext";
@@ -20,7 +21,8 @@ export function NicknameModal({ initial, submitAfter, onSave, onClose }: Nicknam
   const [touched, setTouched] = useState(false);
   const id = useId();
   const name = sanitizeName(value);
-  const valid = isValidName(name);
+  const offensive = isOffensiveName(name);
+  const valid = isValidName(name) && !offensive;
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -50,7 +52,7 @@ export function NicknameModal({ initial, submitAfter, onSave, onClose }: Nicknam
           onBlur={() => setTouched(true)}
         />
         <div id={`${id}-hint`} className={styles.hint} data-error={(touched && !valid) || undefined}>
-          {touched && !valid ? t("name.invalid") : t("name.hint")}
+          {touched && !valid ? t(offensive ? "name.offensive" : "name.invalid") : t("name.hint")}
           <span className="mono">
             {[...name].length}/{NAME_MAX}
           </span>
