@@ -93,6 +93,7 @@
 }
 
 .againText {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -100,7 +101,7 @@
 }
 
 .againText small {
-  max-width: 150px;
+  max-width: min(150px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

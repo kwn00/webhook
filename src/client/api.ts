@@ -171,9 +171,14 @@ export function fetchMe(day: string, playerId: string, opts: RequestOptions = {}
   return getJson("/api/me", { day, player: playerId }, { signal: opts.signal, cache: "no-store" });
 }
 
-/** Ghost URLs are immutable per (day, player, time, version), so the HTTP cache serves repeats. */
-export function fetchGhost(day: string, playerId: string, timeMs: number, opts: RequestOptions = {}): Promise<GhostResponse> {
-  return getJson("/api/ghost", { day, player: playerId, t: timeMs, v: SIM_VERSION }, { signal: opts.signal });
+/**
+ * Ghost URLs are immutable per (day, player, time, version), so the HTTP cache serves repeats. The name in such an
+ * answer can be an old one; `fresh` asks the server for the current one.
+ */
+export function fetchGhost(day: string, playerId: string, timeMs: number, fresh = false, opts: RequestOptions = {}): Promise<GhostResponse> {
+  const params: Record<string, string | number> = { day, player: playerId, t: timeMs, v: SIM_VERSION };
+  if (fresh) params.fresh = 1;
+  return getJson("/api/ghost", params, { signal: opts.signal, cache: fresh ? "no-store" : undefined });
 }
 
 export function fetchDays(limit?: number, opts: RequestOptions = {}): Promise<{ days: DayInfo[] }> {

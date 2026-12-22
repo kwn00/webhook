@@ -30,13 +30,14 @@ const MAX_TIME_MS = (MAX_RUN_TICKS * 1000) / TICK_RATE;
 /** Raw nickname length accepted before sanitizing (sanitized max is 16). */
 const MAX_RAW_NAME = 64;
 /**
- * Bounds on the stored log. People make about 10 inputs per second; without a
- * bound, a valid run can carry thousands of inputs that change nothing and
- * fill the database.
+ * Bounds on the stored log. People make about 10 inputs per second, and the
+ * fastest drumming on several keys or a turbo button about 47; without a bound,
+ * a valid run can carry thousands of inputs that change nothing and fill the
+ * database.
  */
 const MAX_INPUTS_BASE = 100;
-const MAX_INPUTS_PER_SECOND = 30;
-const MAX_STORED_LOG = 30_000;
+const MAX_INPUTS_PER_SECOND = 60;
+const MAX_STORED_LOG = 60_000;
 
 function fail(error: SubmitValidationError): SubmitValidation {
   return { ok: false, error };

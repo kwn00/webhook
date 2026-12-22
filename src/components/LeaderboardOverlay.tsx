@@ -43,6 +43,8 @@ interface LeaderboardOverlayProps {
   onToggleGhost(entry: LeaderboardEntry): void;
   /** Watch a run of the city that is loaded. */
   onWatch(entry: LeaderboardEntry): void;
+  /** Player id whose recording is on its way. */
+  watchLoading: string | null;
   /** Load the city of another day. */
   onCity(day: string): void;
   onClose(): void;
@@ -144,8 +146,8 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
                 </span>
                 <span className={styles.finishes}>{t(e.finishes === 1 ? "lb.finishes.one" : "lb.finishes", { n: nf.format(e.finishes) })}</span>
                 {here && (
-                  <button type="button" className={`${styles.ghostBtn} ${styles.watch}`} aria-label={t("lb.watch", { name: e.name })} title={t("lb.watch", { name: e.name })} onClick={() => props.onWatch(e)}>
-                    <EyeIcon />
+                  <button type="button" className={`${styles.ghostBtn} ${styles.watch}`} aria-label={t("lb.watch", { name: e.name })} title={t("lb.watch", { name: e.name })} aria-busy={props.watchLoading === e.playerId} onClick={() => props.onWatch(e)}>
+                    {props.watchLoading === e.playerId ? <span className="spinner" /> : <EyeIcon />}
                   </button>
                 )}
                 {toggleable ? (

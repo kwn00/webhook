@@ -16,7 +16,8 @@ export interface DayRecord {
 }
 export type History = Record<string, DayRecord>;
 
-const KEY = "webhook:history";
+/** localStorage key (a `storage` event names it when another tab writes the book). */
+export const HISTORY_KEY = "webhook:history";
 const PB_PREFIX = "webhook:pb:";
 /** About three years; one record is ~55 bytes. */
 const KEEP = 1100;
@@ -60,7 +61,7 @@ export function loadHistory(): History {
   const s = store();
   if (!s) return {};
   try {
-    const raw = s.getItem(KEY);
+    const raw = s.getItem(HISTORY_KEY);
     if (raw === null) return fromLocalBests(s);
     const v = JSON.parse(raw) as unknown;
     if (!v || typeof v !== "object" || Array.isArray(v)) return {};
@@ -91,13 +92,22 @@ export function withRun(history: History, day: string, run: DayRecord): History 
   return { ...history, [day]: next };
 }
 
-export function saveHistory(history: History): void {
+/** Both books in one (`history` itself when `other` adds nothing). Pure. */
+export function mergeHistory(history: History, other: History): History {
+  let out = history;
+  for (const [day, r] of Object.entries(other)) out = withRun(out, day, r);
+  return out;
+}
+
+/** Writes the book. Another tab may have written meanwhile, so what is stored is merged in, never replaced. */
+export function saveHistory(book: History): void {
   const s = store();
   if (!s) return;
+  const history = mergeHistory(book, loadHistory());
   const days = Object.keys(history).sort();
   const kept = days.length > KEEP ? Object.fromEntries(days.slice(-KEEP).map((d) => [d, history[d]])) : history;
   try {
-    s.setItem(KEY, JSON.stringify(kept));
+    s.setItem(HISTORY_KEY, JSON.stringify(kept));
   } catch {
     // Quota / disabled storage: the record book still lives for this session.
   }

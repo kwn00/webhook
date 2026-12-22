@@ -404,6 +404,13 @@
   }
 }
 
+@media (max-width: 400px) {
+  .hint {
+    width: max-content;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 560px) {
   .stats {
     top: calc(max(10px, var(--safe-t)) + 52px);

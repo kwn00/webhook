@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type History, loadHistory, medalCounts, saveHistory, streakOf, withRun } from "@/client/history";
+import { type History, loadHistory, medalCounts, mergeHistory, saveHistory, streakOf, withRun } from "@/client/history";
 import { SIM_VERSION } from "@/game/constants";
 import { addDays } from "@/game/day";
 
@@ -56,6 +56,16 @@ describe("record book", () => {
     expect(h["2026-12-20"]).toEqual({ ms: 30_000, medal: "silver", live: true });
     expect(withRun(h, "2026-12-20", { ms: 35_000, medal: "bronze", live: false })).toBe(h);
     expect(medalCounts(h)).toEqual({ bronze: 0, silver: 1, gold: 0, neon: 0 });
+  });
+
+  it("never loses what another tab wrote", () => {
+    const old: History = { "2026-12-21": live() };
+    saveHistory(old);
+    // Another tab finishes today's city; this one still holds the old book and only knows the PB.
+    saveHistory({ ...old, "2026-12-22": { ms: 30_000, medal: "silver", live: true } });
+    saveHistory(withRun(old, "2026-12-22", { ms: 38_000, medal: "bronze", live: false }));
+    expect(loadHistory()["2026-12-22"]).toEqual({ ms: 30_000, medal: "silver", live: true });
+    expect(mergeHistory(old, {})).toBe(old);
   });
 
   it("counts a streak up to today, keeps it alive while today is open, and ignores archive practice", () => {

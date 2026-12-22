@@ -89,6 +89,17 @@
   flex: none;
 }
 
+/* Badges beside a title (results) get a row of their own instead of squeezing it. */
+@media (max-width: 480px) {
+  .header {
+    flex-wrap: wrap;
+  }
+  .title {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+}
+
 @media (max-height: 460px) {
   .header {
     padding: 8px 10px 6px 16px;

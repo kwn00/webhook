@@ -526,6 +526,8 @@
 
 @media (max-height: 500px) and (orientation: landscape) {
   .root {
+    /* A small phone with the browser's bars leaves less height than this needs. */
+    overflow-y: auto;
     grid-template-columns: minmax(0, 1fr) minmax(230px, 290px);
     gap: 18px;
     padding: max(10px, var(--safe-t)) max(18px, var(--safe-r)) max(10px, var(--safe-b)) max(18px, var(--safe-l));
@@ -611,6 +613,20 @@
   .menu :global(.btn) {
     min-height: 48px;
     font-size: 12px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .root[data-banner] {
+    grid-template-rows: auto auto;
+  }
+}
+
+/* Play has to be in view without scrolling. */
+@media (max-height: 325px) and (orientation: landscape) {
+  .subtitle,
+  .countdown {
+    display: none;
   }
 }
 

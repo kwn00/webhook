@@ -35,6 +35,6 @@ export function parseChallenge(pathname: string, today: string): ChallengeRef | 
 export async function fetchChallenge(ref: ChallengeRef): Promise<Challenge | null> {
   const me = await fetchMe(ref.day, ref.playerId);
   if (me.timeMs === null) return null;
-  const ghost = await fetchGhost(ref.day, ref.playerId, me.timeMs);
+  const ghost = await fetchGhost(ref.day, ref.playerId, me.timeMs, true);
   return { ...ref, name: ghost.name, timeMs: ghost.timeMs };
 }

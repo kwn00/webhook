@@ -186,7 +186,7 @@ describe("settings", () => {
 });
 
 describe("detail this device ended up with", () => {
-  it("is remembered for two weeks", async () => {
+  it("is remembered for two weeks, the 2D cities for three days", async () => {
     let s = await visit();
     expect(s.loadDetail()).toBeNull();
     for (const d of ["low", "flat", "canvas"] as const) {
@@ -194,10 +194,13 @@ describe("detail this device ended up with", () => {
       s = await visit();
       expect(s.loadDetail()).toBe(d);
     }
-    vi.advanceTimersByTime(14 * MS_PER_DAY - 1);
-    expect(s.loadDetail()).toBe("canvas");
-    vi.advanceTimersByTime(1);
-    expect(s.loadDetail()).toBeNull();
+    for (const [d, days] of [["canvas", 3], ["flat", 3], ["low", 14]] as const) {
+      s.saveDetail(d);
+      vi.advanceTimersByTime(days * MS_PER_DAY - 1);
+      expect(s.loadDetail()).toBe(d);
+      vi.advanceTimersByTime(1);
+      expect(s.loadDetail()).toBeNull();
+    }
   });
 
   it("is forgotten when cleared, when the renderer changed and when it makes no sense", async () => {

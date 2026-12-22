@@ -7,7 +7,7 @@
  */
 
 /** Last syllable before "시" in city, again, taxi, for now, fishing, ...: "...시 발..." is two innocent words (도시 발전, 다시 발견). */
-const SI_WORDS = "도출다역혹택동즉일무공게잠수몇정임당표필제주상색유전감중접낚가모불항암계고실투직지응명";
+const SI_WORDS = "도출다역혹택동즉일무공게잠수몇정임당표필제주상색유전감중접낚가모불항암계고실투직지응명섹메스푸캐대울산";
 /** The same for "씨": handwriting, weather, uncle, melon seed, ... (글씨 발전, 날씨 발표, 아저씨 발, 수박씨 발라). */
 const SSI_WORDS = "글날솜맵맘볍섭저가불말박꽃";
 
@@ -20,20 +20,20 @@ const KOREAN = new RegExp(
     `(?:^|[개아야])시(?:팔|벌(?![레집판목초점금]))`,
     `[ㅅㅆ]발|[시씨]ㅂ(?!ㅂ)|ㅆㅂ`,
     // Initials only on their own: ㅇㅅㅂ or ㄱㅂㅅ is somebody's name.
-    `(?<![ㄱ-ㅊㅌ-ㅎ])(?:ㅅㅂ(?:ㄴ|ㄹㅁ|ㅅㄲ)?|ㅂㅅ|ㅈㄹ|ㄱㅅㄲ|ㄴㄱㅁ)(?![ㄱ-ㅊㅌㅍ])`,
+    `(?<![ㄱ-ㅊㅌ-ㅎ])(?:ㅅㅂ(?:ㄴ|ㄹㅁ|ㅅㄲ)?|ㅂㅅ|ㅈㄹ|ㄱㅅㄲ|ㄴㄱㅁ)(?![ㄱ-ㅊㅌㅍ]|ㅎ(?!ㅎ))`,
     // Not an illness, a soldier or a bottle plus a word (질병 신고, 보병 신문, 보온병 신상).
-    `(?<![질발신보해헌산중온리장꽃])[병븅ㅂ]신(?![문드청호입경])`,
+    `(?<![질발신보해헌산중온리장꽃술용])[병븅ㅂ]신(?![문드청호입경])`,
     `지랄`,
     `(?:개|씹|호로|미친|좆)(?:새끼|색기|색끼|새키|쉐끼|쉑)`,
     `호로자식|후레자식`,
     `[좆좃]|ㅈ[같까]`,
     `씹[년놈할창]|썅|(?:쌍|미친|걸레)년|미친놈`,
-    `(?:니|느그)(?:애미|애비(?!뉴)|에미(?!넴))|느금마?|느개비|[엠앰]창|애미[뒤없]`,
-    `창녀(?!석)|강간(?:[범하해당마충]|$)|포르노|조건만남`,
+    `(?:니|느그)(?:애미|애비(?!뉴)|에미(?!넴))|(?<!어)느금|느금마|느개비|[엠앰]창(?!민)|애미[뒤없]`,
+    `(?<![순거평])창녀(?!석)|강간(?:[범하해당마충]|$)|포르노|조건만남`,
     `(?<![에서웨니들])[섹쎅][스쓰](?!텟)|섹파`,
     // Also forms of innocent verbs (보지 마, 자지 않아), so only as the whole name.
-    `^[왕개백내네니큰]?[보자]지(?:털|년|빨아?|야)?$|(?<!바)보짓|봊`,
-    `짱[깨개]|쪽바리|쪽발이|깜둥이|한남충|김치녀|맘충|틀딱|노알라|노무노무|조센징|메갈(?!로)|히틀러`,
+    `^[왕개백내네니큰]?[보자]지(?:털|년|빨아?|야)?$|(?<![바울])보짓|봊`,
+    `짱깨(?!끗)|짱개(?![발구미])|쪽바리|쪽발이|깜둥이|한남충(?!전)|김치녀|맘충(?!전)|틀딱|노알라|노무노무|조센징|메갈(?!로)|히틀러`,
     `^일베|일베(?:충|$)`,
     `운영자(?!금)|운영진|운영팀|관리자(?!격)|어드민`,
   ].join("|"),
@@ -43,11 +43,11 @@ const KOREAN = new RegExp(
 const LATIN_PART = new RegExp(
   [
     `f[u*#v]+c+k`,
-    `(?<![aiu])sh[i*#]+t(?![aeiou]|su|zu|ch)`,
+    `(?<![aiu]|har|ak)sh[i*#]+t(?![aeiou]|su|zu|ch)`,
     `b[i*#]+tch(?!a)`,
     `(?<!s)cunt(?![aeiru])`,
     `(?<!s)nigg(?:er|ah?(?!r))`,
-    `faggot|slut(?![aei]|sk)|whore|asshole|dickhead|cocksuck|blowjob|handjob|cumshot|gangbang|dildo|jizz|pornhub`,
+    `faggot|slut(?![aei]|sk)|whore(?!m|al)|asshole|dickhead|cocksuck|blowjob|handjob|cumshot|gangbang|dildo(?!r)|jizz|pornhub`,
     `pussy(?!cat|foot|willow)`,
     `hitler`,
     `ss?h?ibal|tlqkf|qudtls`,
@@ -55,7 +55,7 @@ const LATIN_PART = new RegExp(
   ].join("|"),
 );
 /** Refused only as a whole word: they are inside too many innocent ones (Essex, Siriporn, grape, therapist). */
-const LATIN_WORD = /^(?:sex+|porno?|rape[drs]?|rapist|penis|anal|cum|cocks?|tits|boobs|nazis?|pedo|pedophile|retard(?:s|ed)?|twat|wank(?:er)?|chink|kys)$/;
+const LATIN_WORD = /^(?:sex+|porno?|rape[drs]?|rapist|penis|anal|cum|cocks?|tits|boobs|nazis?|pedo|pedophile|retard(?:s|ed)?|twat|wank(?:er)?|chink)$/;
 
 /** Letters for the leading consonants that stay alone in NFKC (U+1100..U+1112). */
 const LEADS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";

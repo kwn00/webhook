@@ -1,4 +1,4 @@
-import { RIVALS, copiedFrom } from "@/server/copies";
+import { RIVALS, copiedFrom, medalRuns } from "@/server/copies";
 import { canWrite, getRivals, storeRun } from "@/server/db";
 import { CACHE, apiError, json, readJsonBody, rpcErrorResponse } from "@/server/http";
 import { WindowLimiter, clientKey } from "@/server/ratelimit";
@@ -20,7 +20,7 @@ export async function POST(request: Request): Promise<Response> {
   const run = checked.run;
 
   try {
-    const original = copiedFrom(run.day, run.inputs, await getRivals(run, RIVALS));
+    const original = copiedFrom(run.day, run.inputs, [...(await getRivals(run, RIVALS)), ...medalRuns(run.day)]);
     if (original) {
       console.warn(`[runs] ${run.day}: ${run.playerId} sent a copy of ${original.playerId}'s run`);
       return apiError("duplicate");

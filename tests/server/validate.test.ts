@@ -118,7 +118,7 @@ describe("validateSubmission", () => {
     const padded = (n: number) =>
       encodeInputs([...events.slice(0, at + 1), ...Array.from({ length: n }, () => ({ ...events[at] })), ...events.slice(at + 1)]);
     expect(validateSubmission(withBody({ inputs: padded(50) }), now).ok).toBe(true);
-    const allowed = 100 + (30 * valid.timeMs) / 1000;
+    const allowed = 100 + (60 * valid.timeMs) / 1000;
     expect(validateSubmission(withBody({ inputs: padded(Math.ceil(allowed)) }), now)).toEqual({ ok: false, error: "invalid_run" });
   });
 

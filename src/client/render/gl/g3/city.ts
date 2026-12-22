@@ -496,7 +496,8 @@ export function buildCity(ctx: CityContext): StaticBuilder[] {
   const row1Props = new StaticBuilder(pack, { zNear: ROW1_Z, zFar: ROW1_Z - ROW1_DEPTH - 30, highOnly: true });
   playBuildings(near, nearProps, c);
   const x0 = minX - 1500;
-  const x1 = maxX + 1500;
+  // Far enough to fill a 32:9 screen while the courier runs out behind the finish.
+  const x1 = maxX + 3500;
   streets(ground, streetProps, c, x0, x1);
   farGround(beyond, x0, x1);
   acrossTheStreet(row1, row1Props, c, x0, x1);
@@ -509,7 +510,7 @@ export function buildCity(ctx: CityContext): StaticBuilder[] {
     },
     c,
     minX,
-    maxX,
+    maxX + 2000,
   );
   return [near, nearProps, streetProps, ground, row1, row1Props, beyond, ...rows];
 }

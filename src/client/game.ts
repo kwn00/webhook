@@ -121,6 +121,8 @@ export class Game {
   private destroyed = false;
 
   private ghosts: LoadedGhost[] = [];
+  /** Replayed runs of this level by their inputs: the ghost list changes in mid-run, replaying again would stall it. */
+  private readonly tracks = new Map<string, GhostTrack | null>();
   private ghostViews: GhostView[] = [];
   private pbSplits: number[] | null = null;
   private pbTimeMs: number | null = null;
@@ -196,6 +198,7 @@ export class Game {
     this.level = level;
     this.coastLevel = coastLevel(level);
     this.renderer.setLevel(level);
+    this.tracks.clear();
     this.ghosts = [];
     this.ghostViews = [];
     this.hud.ghosts = [];
@@ -207,16 +210,13 @@ export class Game {
     if (!level || this.destroyed) return;
     const out: LoadedGhost[] = [];
     for (const spec of specs) {
-      const reuse = this.ghosts.find((g) => g.spec.id === spec.id && g.spec.inputs === spec.inputs);
-      if (reuse) {
-        out.push({ spec, track: reuse.track });
-        continue;
+      let track = this.tracks.get(spec.inputs);
+      if (track === undefined) {
+        const events = decodeInputs(spec.inputs);
+        track = events && buildGhostTrack(level, events);
+        this.tracks.set(spec.inputs, track);
       }
-      const events = decodeInputs(spec.inputs);
-      if (!events) continue;
-      const track = buildGhostTrack(level, events);
-      if (!track) continue;
-      out.push({ spec, track });
+      if (track) out.push({ spec, track });
     }
     this.ghosts = out;
     this.ghostViews = out.map((g) => ({
@@ -874,7 +874,7 @@ export class Game {
     h.splitLabel = this.splitLabel;
     h.splitAt = this.splitAt;
     h.hooked = s.hooked;
-    h.coach = this.coaching && this.phase === "running" ? this.coach.step : null;
+    h.coach = this.coaching && this.phase === "running" && !this.frozen ? this.coach.step : null;
     h.resumeMs = Math.ceil(this.resumeMs);
   }
 }

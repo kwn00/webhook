@@ -7,6 +7,7 @@ import { mayRead } from "@/server/ratelimit";
  * GET /api/ghost?day=YYYY-MM-DD&player=<uuid>&t=<timeMs>[&v=<version>]
  * The URL pins the exact run (a player's best only changes by getting
  * faster), so a hit is cached forever; anything else is an uncached 404.
+ * The name in a cached answer can be an old one: `fresh=1` asks for the current one.
  */
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
@@ -20,7 +21,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const ghost = await getGhostRun(day, SIM_VERSION, player, t);
     if (!ghost) return apiError("not_found");
-    return json({ playerId: player, name: ghost.name, timeMs: ghost.timeMs, inputs: ghost.inputs }, CACHE.immutable);
+    return json({ playerId: player, name: ghost.name, timeMs: ghost.timeMs, inputs: ghost.inputs }, params.has("fresh") ? CACHE.none : CACHE.immutable);
   } catch (err) {
     return rpcErrorResponse(err);
   }

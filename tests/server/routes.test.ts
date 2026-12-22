@@ -228,6 +228,11 @@ describe("GET /api/ghost", () => {
     expect(call.args).toEqual({ p_day: DAY, p_version: SIM_VERSION, p_player: PLAYER, p_time_ms: 41234 });
   });
 
+  it("is not cached when the current name is asked for", async () => {
+    fetchMock.mockResolvedValue(pgrst([{ name: "neo", time_ms: 41234, inputs: "0,2,30,0" }]));
+    expect((await ghostGET(get(url(41234, "&fresh=1")))).headers.get("cache-control")).toBe("no-store");
+  });
+
   it("404s (uncached) when the player's best is not that run", async () => {
     fetchMock.mockResolvedValue(pgrst([]));
     const res = await ghostGET(get(url(41234)));

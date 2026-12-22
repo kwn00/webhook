@@ -5,6 +5,7 @@
  */
 import { getLevel } from "@/game/generator";
 import type { Level } from "@/game/level";
+import { computePaces } from "@/game/pace";
 import { type Trajectory, decodeInputs, simulateRun } from "@/game/replay";
 
 /** How many of the day's best runs a new one is compared with. */
@@ -21,6 +22,16 @@ const SAME_PLACE = 8;
  * after a search for a faster time with small nudges.
  */
 const COPY_SHARE = 0.8;
+
+let medals: { day: string; runs: { playerId: string; inputs: string }[] } | null = null;
+
+/** The medal ghosts of a day. Every browser computes them, so they are as easy to send in as a player's run. */
+export function medalRuns(day: string): { playerId: string; inputs: string }[] {
+  if (medals?.day !== day) {
+    medals = { day, runs: computePaces(getLevel(day)).map((p) => ({ playerId: `pace:${p.medal}`, inputs: p.inputs })) };
+  }
+  return medals.runs;
+}
 
 function trajectory(level: Level, inputs: string): Trajectory | null {
   const events = decodeInputs(inputs);

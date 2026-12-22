@@ -7,7 +7,7 @@ import { AudioEngine } from "@/client/audio";
 import { type Challenge, type ChallengeRef, challengePath, fetchChallenge, parseChallenge } from "@/client/challenge";
 import { onClockChange, serverNow } from "@/client/clock";
 import { Game } from "@/client/game";
-import { type History, loadHistory, saveHistory, withRun } from "@/client/history";
+import { type History, HISTORY_KEY, loadHistory, mergeHistory, saveHistory, withRun } from "@/client/history";
 import { t as translate } from "@/client/i18n";
 import { getIdentity, type Identity, isValidName, setPlayerName } from "@/client/identity";
 import { getLocalBest, loadDetail, loadFlag, loadSettings, type LocalBest, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
@@ -73,6 +73,8 @@ const ROLLOVER_CHECK_MS = 30_000;
 const PB_SYNC_TRIES = 3;
 /** Pause before an automatic retry of a submission that failed for a passing reason. */
 const RETRY_DELAY_MS = 3000;
+/** Quick attempts to load the run of a challenge link. */
+const CHALLENGE_TRIES = 4;
 /** Boards older than this are fetched again when they come back into view. */
 const BOARD_MAX_AGE_MS = 30_000;
 /** How long the finish itself is on screen: longer when there is something to celebrate. */
@@ -81,6 +83,8 @@ const FINISH_BEAT_BIG_MS = 1500;
 /** Presses this soon after the finish / the results opening belong to the run. */
 const SKIP_AFTER_MS = 250;
 const RESULTS_GUARD_MS = 400;
+
+const NO_ENTRIES: readonly LeaderboardEntry[] = [];
 
 const COACHED_FLAG = "coached";
 const YESTERDAY_FLAG = "yesterday";
@@ -102,8 +106,10 @@ export function WebhookApp() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [identity, setIdentity] = useState<Identity>(getIdentity);
   const [today, setToday] = useState(() => todayKey(serverNow()));
+  /** The address the page was opened with. */
+  const [entryPath] = useState(() => window.location.pathname);
   /** The challenge link that is open, and its run once it is loaded. */
-  const [challengeRef, setChallengeRef] = useState<ChallengeRef | null>(() => parseChallenge(window.location.pathname, today));
+  const [challengeRef, setChallengeRef] = useState<ChallengeRef | null>(() => parseChallenge(entryPath, today));
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [day, setDay] = useState(challengeRef?.day ?? today);
   const [archive, setArchive] = useState(day !== today);
@@ -119,6 +125,8 @@ export function WebhookApp() {
   /** The player switched the target ghost off for this city. */
   const [targetOff, setTargetOff] = useState(false);
   const [watch, setWatch] = useState<Watch | null>(null);
+  /** Player id whose recording is being fetched. */
+  const [watchLoading, setWatchLoading] = useState<string | null>(null);
   const [coached, setCoached] = useState(() => loadFlag(COACHED_FLAG) !== null);
   const [revision, setRevision] = useState(0);
   /** Identifies the player's last accepted run or name (see `fetchLeaderboard`). */
@@ -146,6 +154,9 @@ export function WebhookApp() {
   /** Attempts so far, per local PB and name, of the title screen sending it on its own. */
   const pbSyncRef = useRef(new Map<string, number>());
   const boardAtRef = useRef(0);
+  const challengeTriesRef = useRef(0);
+  /** Bumped whenever the player moves on: a recording that arrives later is not shown any more. */
+  const watchReqRef = useRef(0);
   /** `performance.now()` when the current screen came up. */
   const screenAtRef = useRef(0);
 
@@ -184,7 +195,7 @@ export function WebhookApp() {
     () =>
       chosen && (bestMs === null || gapTo(chosen, bestMs) > 0)
         ? chosen
-        : nextTarget({ entries: top.data?.entries ?? [], paces, bestMs, playerId: identity.playerId, challenge }),
+        : nextTarget({ entries: top.data?.entries ?? NO_ENTRIES, paces, bestMs, playerId: identity.playerId, challenge }),
     [chosen, top.data, paces, bestMs, identity.playerId, challenge],
   );
   const targetName = target && (target.kind === "pace" ? t(`medal.${target.medal}`) : target.name);
@@ -323,9 +334,13 @@ export function WebhookApp() {
   useEffect(() => {
     if (demo === null) return;
     const game = gameRef.current;
-    game?.setDemo(demo, watching ? { sound: true } : { loop: true });
+    game?.setDemo(
+      demo,
+      // On the title the hero swings in the gap between the cards.
+      watching ? { sound: true } : { loop: true, offsetX: portrait ? 0 : -0.26 },
+    );
     return () => game?.setDemo(null);
-  }, [demo, watching, level]);
+  }, [demo, watching, level, portrait]);
 
   // The finish itself stays on screen for a moment, then the results open.
   const beatMs = outcome && !reducedMotion && isBigFinish(outcome, paces) ? FINISH_BEAT_BIG_MS : FINISH_BEAT_MS;
@@ -351,6 +366,15 @@ export function WebhookApp() {
   // ------------------------------------------------------------------ record book
 
   useEffect(() => saveHistory(history), [history]);
+
+  // Another tab (a challenge link opens in a new one) keeps the same book.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HISTORY_KEY) setHistory((h) => mergeHistory(h, loadHistory()));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // The medal follows once the medal times are known (they can arrive after the finish).
   const localMedal = medalFor(localBest?.timeMs ?? null, paces);
@@ -385,13 +409,20 @@ export function WebhookApp() {
     if (clockMoved && screen === "title" && overlay === null) {
       setToday(d);
       setRollover(null);
-      if (archive || challengeRef) setArchive(day !== d);
+      // A link to a city that was "not out yet" by the device clock.
+      const link = challengeRef ? null : parseChallenge(entryPath, d);
+      if (link) {
+        loadDay(link.day, link.day !== d);
+        setChallengeRef(link);
+      } else if (archive || challengeRef) setArchive(day !== d);
       else loadDay(d, false);
       return;
     }
     if (rollover?.day === d) return;
     setRollover({ day: d, dismissed: false });
-    if (screen !== "title" && !archive) ui.toast(t("banner.newCityRun"), "info", LONG_TOAST_MS);
+    if (screen === "title" || archive) return;
+    const counts = (screen === "playing" || screen === "paused") && isSubmittableDay(day, serverNow());
+    ui.toast(counts ? t("banner.newCityRun") : t("banner.newCity", { n: dayNumber(d) }), "info", LONG_TOAST_MS);
   });
   useEffect(() => {
     const check = () => checkDay(false);
@@ -415,15 +446,20 @@ export function WebhookApp() {
   const onChallenge = useEffectEvent((ref: ChallengeRef, found: Challenge | null, failed: boolean) => {
     if (challengeRef !== ref) return;
     if (found) setChallenge(found);
-    else {
+    else if (!failed) {
       setChallengeRef(null);
-      ui.toast(t(failed ? "challenge.error" : "challenge.gone"), "error", LONG_TOAST_MS);
+      ui.toast(t("challenge.gone"), "error", LONG_TOAST_MS);
+    } else {
+      // A passing failure: the link stays, and with it the address. Tried again soon, then with every refresh.
+      if (challengeTriesRef.current === 0) ui.toast(t("challenge.error"), "error", LONG_TOAST_MS);
+      if (++challengeTriesRef.current < CHALLENGE_TRIES) retryLater();
     }
   });
   /** One's own link just opens the city. */
   const ownLink = challengeRef?.playerId === identity.playerId;
+  const askChallenge = challengeRef !== null && !ownLink && challenge === null;
   useEffect(() => {
-    if (!challengeRef || ownLink) return;
+    if (!challengeRef || !askChallenge) return;
     let alive = true;
     fetchChallenge(challengeRef).then(
       (found) => alive && onChallenge(challengeRef, found, false),
@@ -432,7 +468,7 @@ export function WebhookApp() {
     return () => {
       alive = false;
     };
-  }, [challengeRef, ownLink]);
+  }, [challengeRef, askChallenge, revision]);
   const challengeOpen = challengeRef !== null && !ownLink;
 
   // ------------------------------------------------------------------ yesterday's result
@@ -535,17 +571,26 @@ export function WebhookApp() {
 
   // ------------------------------------------------------------------ navigation
 
+  /** Forget a recording that is still on its way. */
+  function dropWatchRequest() {
+    watchReqRef.current++;
+    setWatchLoading(null);
+  }
+
   function openOverlay(kind: OverlayKind) {
+    dropWatchRequest();
     ui.click();
     setOverlays((stack) => [...stack.filter((k) => k !== kind), kind]);
   }
 
   function closeOverlay() {
+    dropWatchRequest();
     ui.click();
     setOverlays((stack) => stack.slice(0, -1));
   }
 
   function enterPlay() {
+    dropWatchRequest();
     audioRef.current?.startMusic(level.seed);
     openRunRef.current = null;
     blurActive();
@@ -579,6 +624,7 @@ export function WebhookApp() {
   }
 
   function toTitle() {
+    dropWatchRequest();
     ui.click();
     openRunRef.current = null;
     gameRef.current?.restart();
@@ -587,6 +633,7 @@ export function WebhookApp() {
   }
 
   function loadDay(d: string, isArchive: boolean) {
+    dropWatchRequest();
     openRunRef.current = null;
     setDay(d);
     setArchive(isArchive);
@@ -643,7 +690,11 @@ export function WebhookApp() {
   }
 
   async function watchEntry(entry: LeaderboardEntry) {
+    const request = ++watchReqRef.current;
+    setWatchLoading(entry.playerId);
     const run = await loadGhost(day, entry.playerId, entry.timeMs);
+    if (request !== watchReqRef.current) return;
+    setWatchLoading(null);
     if (run) startWatch(entry.name, run.inputs, playerTarget(entry));
     else ui.toast(t("err.ghost"), "error");
   }
@@ -658,9 +709,12 @@ export function WebhookApp() {
     const o = watch?.opponent;
     // (One's own best runs along anyway.)
     if (o && !(o.kind === "player" && o.playerId === identity.playerId)) {
-      setTargetOff(false);
-      if (bestMs === null || gapTo(o, bestMs) > 0) setChosen(o);
+      const ahead = bestMs === null || gapTo(o, bestMs) > 0;
+      if (ahead) setChosen(o);
       else setRivals((rs) => [o, ...rs.filter((r) => r.id !== o.id)]);
+      // With room for one ghost only, a run the player has beaten takes the place of the target.
+      setTargetOff(!ahead && settings.maxGhosts < 2);
+      if (!ghostsAllowed) ui.toast(t("lb.ghostsOff"));
     }
     setWatch(null);
     play();
@@ -743,6 +797,7 @@ export function WebhookApp() {
   }
 
   function handleMenu(action: MenuAction) {
+    if (!document.hasFocus()) return; // the pad is being used in another window
     if (overlay !== null) {
       if (action === "back") closeOverlay();
       return;
@@ -854,25 +909,28 @@ export function WebhookApp() {
     if (outcome) void sendRun(outcome.id, outcome.result, identity);
   }
 
+  /** The best the server has, which is what a challenge link shows. */
+  const rankedMs = Math.min(serverMs ?? Infinity, outcome?.submit.kind === "ok" ? outcome.submit.bestMs : Infinity);
+  const canChallenge = outcome !== null && rankedMs <= Math.min(outcome.result.timeMs, bestMs ?? Infinity);
+
   /** Share the shown run: as a challenge link where the server has the player's best, else the plain address. */
   async function share() {
     if (!outcome) return;
     ui.click();
-    const { result, submit, challenge: sender } = outcome;
+    const { result, challenge: sender } = outcome;
     const best = Math.min(result.timeMs, bestMs ?? Infinity);
     const m = medalFor(best, paces);
     const time = `${formatTime(best)}${best < 60_000 ? (lang === "ko" ? "초" : "s") : ""}`;
-    const onServer = submit.kind === "ok" || serverMs !== null;
     const won = sender !== null && best < sender.timeMs;
-    const text = t(won ? "challenge.textBack" : "challenge.text", {
+    const text = t(!canChallenge ? "results.shareText" : won ? "challenge.textBack" : "challenge.text", {
       n: dayNumber(result.day),
       district: level.name,
       medal: m ? `${MEDAL_EMOJI[m]} ` : "",
       time,
     });
-    // A past city cannot be ranked, so the reply to a challenge there carries the original link and the time as text.
+    // Without the run on the server there is no ghost to race: the text says so, and the link is the sender's or plain.
     // `t` only makes a new address for a new time: messengers keep the preview of an address they know.
-    const path = onServer
+    const path = canChallenge
       ? `${challengePath({ day: result.day, playerId: identity.playerId })}?t=${best}`
       : sender
         ? challengePath(sender)
@@ -894,13 +952,22 @@ export function WebhookApp() {
     }
   }
 
+  /** The target without the player's own choice. */
+  function naturalTarget(): Target | null {
+    return nextTarget({ entries: top.data?.entries ?? NO_ENTRIES, paces, bestMs, playerId: identity.playerId, challenge });
+  }
+
   function toggleGhost(entry: LeaderboardEntry) {
     ui.click();
     const pick = playerTarget(entry);
     const isTarget = target !== null && target.kind !== "pace" && target.playerId === entry.playerId;
     if (ghostIds.has(entry.playerId)) {
-      if (isTarget && target === chosen) setChosen(null);
-      else if (isTarget) setTargetOff(true);
+      if (isTarget) {
+        setChosen(null);
+        // Off, unless the choice only hid another opponent.
+        const natural = naturalTarget();
+        if (natural && natural.kind !== "pace" && natural.playerId === entry.playerId) setTargetOff(true);
+      }
       setRivals((rs) => rs.filter((r) => r.id !== pick.id));
       return;
     }
@@ -936,7 +1003,7 @@ export function WebhookApp() {
   } as CSSProperties;
   const inRun = screen === "playing" || screen === "paused" || screen === "finish";
   const liveDay = rollover?.day ?? today;
-  const unranked = archive || !isSubmittableDay(day, serverNow());
+  const unranked = !isSubmittableDay(day, serverNow());
   const newMedal = outcome && medalFor(outcome.result.timeMs, paces) !== medalFor(outcome.prevBestMs, paces) && medalFor(outcome.result.timeMs, paces) === medal ? medal : null;
   const goal = target && targetName ? t("goal.label", { name: targetName, time: formatGoal(target.timeMs) }) : null;
 
@@ -1036,7 +1103,7 @@ export function WebhookApp() {
             allMedals={medal === "neon"}
             challenge={outcome.challenge}
             expectedRank={top.data ? rankFor(outcome.result.timeMs, top.data.entries.filter((e) => e.playerId !== identity.playerId), top.data.total) : null}
-            canChallenge={outcome.submit.kind === "ok" || serverMs !== null}
+            canChallenge={canChallenge}
             newCity={rollover !== null}
             guardMs={RESULTS_GUARD_MS}
             onAgain={retry}
@@ -1062,6 +1129,7 @@ export function WebhookApp() {
             ownGhostCovered={localBest !== null}
             onToggleGhost={toggleGhost}
             onWatch={(entry) => void watchEntry(entry)}
+            watchLoading={watchLoading}
             onCity={openCity}
             onClose={closeOverlay}
           />

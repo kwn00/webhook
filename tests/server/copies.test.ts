@@ -5,13 +5,25 @@ import { getLevel } from "@/game/generator";
 import { encodeInputs, simulateRun } from "@/game/replay";
 import { Rng } from "@/game/rng";
 import { type InputEvent, INPUT_PRESS, INPUT_RELEASE, INPUT_RESPAWN } from "@/game/sim";
-import { copiedFrom } from "@/server/copies";
+import { copiedFrom, medalRuns } from "@/server/copies";
 
 const DAYS = Array.from({ length: 6 }, (_, i) => addDays(FIRST_DAY, i * 9));
 const leader = new Map(DAYS.map((day) => [day, planBot(getLevel(day)).events]));
 const later = (events: readonly InputEvent[], ticks: number) => events.map((e) => ({ ...e, tick: e.tick + ticks }));
 const isCopy = (day: string, inputs: string, rivals: string[]) =>
   copiedFrom(day, inputs, rivals.map((r) => ({ inputs: r }))) !== null;
+
+describe("medalRuns", () => {
+  it("are recognised when somebody sends one in as their own", () => {
+    for (const day of DAYS.slice(0, 3)) {
+      const runs = medalRuns(day);
+      expect(runs.map((r) => r.playerId)).toEqual(["pace:bronze", "pace:silver", "pace:gold", "pace:neon"]);
+      for (const r of runs) expect(copiedFrom(day, r.inputs, runs)?.playerId).toBe(r.playerId);
+      // A player with the bronze bot's habits, but their own timing, is not a copy.
+      expect(copiedFrom(day, encodeInputs(playBot(getLevel(day), { seed: 4711 }).events), runs)).toBeNull();
+    }
+  });
+});
 
 describe("copiedFrom", () => {
   it("never takes independent runs of different skill for copies of each other", () => {
