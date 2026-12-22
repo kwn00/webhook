@@ -151,9 +151,12 @@ export class Game {
     checkpointCount: 0,
     falls: 0,
     splitDelta: null,
+    splitLabel: null,
     splitAt: 0,
     ghosts: [],
     hooked: false,
+    coach: null,
+    resumeMs: 0,
   };
 
   constructor(

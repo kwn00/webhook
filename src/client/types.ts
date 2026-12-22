@@ -3,6 +3,7 @@
  * (render/), audio (audio.ts) and the React UI (components/).
  */
 import type { Level } from "@/game/level";
+import type { CoachStep } from "./coach";
 import type { FxEvent } from "@/game/sim";
 import type { Trajectory } from "@/game/replay";
 
@@ -120,10 +121,13 @@ export interface GhostSpec {
   id: string;
   name: string;
   color: string;
-  kind: "pb" | "leader" | "rival";
+  /** `pace`: an autopilot run (medal time); `challenge`: the sender of a challenge link. */
+  kind: "pb" | "leader" | "rival" | "pace" | "challenge";
   timeMs: number;
   /** Encoded inputs (replay wire format). */
   inputs: string;
+  /** The run to beat: checkpoint deltas compare against it (at most one ghost has this). */
+  target?: boolean;
 }
 
 /** Live HUD numbers (read every animation frame by the HUD component). */
@@ -137,14 +141,23 @@ export interface HudSnapshot {
   checkpoint: number;
   checkpointCount: number;
   falls: number;
-  /** Last split delta vs PB (ms, negative = ahead), shown briefly after a checkpoint. */
+  /** Last split delta (ms, negative = ahead) vs the target ghost, else vs the PB; shown briefly after a checkpoint. */
   splitDelta: number | null;
+  /** Whose split `splitDelta` compares with (the target ghost's name), null for the player's own PB. */
+  splitLabel: string | null;
   /** performance.now() when splitDelta was set. */
   splitAt: number;
   ghosts: { id: string; name: string; color: string; progress: number }[];
   /** Hooked right now. */
   hooked: boolean;
+  /** First-run prompt for this moment (only while coaching is on), see coach.ts. */
+  coach: CoachStep | null;
+  /** After a pause the run stays frozen until the first press, or until this many ms are over; 0 = not waiting. */
+  resumeMs: number;
 }
+
+/** What a gamepad button means while a menu is open. */
+export type MenuAction = "confirm" | "back" | "restart" | "pause";
 
 export interface FinishResult {
   day: string;
@@ -165,8 +178,12 @@ export interface GameCallbacks {
   onFinish?(result: FinishResult): void;
   /** Checkpoint passed: split time and delta vs PB split (null if no PB). */
   onCheckpoint?(index: number, splitMs: number, deltaMs: number | null): void;
-  /** User pressed the pause key (Esc / P). */
+  /** The run should pause: the pause key (Esc / P), or the player cannot see it any more (tab hidden, focus or graphics lost). */
   onPauseRequest?(): void;
+  /** A gamepad button was pressed while the game itself takes no input (title, pause menu, results). */
+  onMenu?(action: MenuAction): void;
+  /** A demo run (`Game.setDemo`) reached the finish and does not loop. */
+  onDemoEnd?(): void;
   /** The run hit the 3 minute limit; the game is already back in 'ready' on the start roof. */
   onTimeout?(): void;
   /** Fired for every cosmetic sim event (audio hooks in here). */

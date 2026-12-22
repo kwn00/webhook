@@ -54,6 +54,13 @@ export interface RendererOptions {
    * a timer or a context event (never from inside `render`).
    */
   onFatal?: () => void;
+  /**
+   * WebGL only: the context was just lost. The picture stays black until it is back (about a second) or
+   * `onFatal` fires. Called from the context event.
+   */
+  onContextLost?: () => void;
+  /** WebGL only: start with the 2D city and do not download the 3D assets (data saver, a device known to be too slow). */
+  flat?: boolean;
 }
 
 /** The only error `createRenderer` throws. */
@@ -134,7 +141,7 @@ export function createRenderer(canvas: HTMLCanvasElement, opts: RendererOptions 
   if (prefer === "canvas2d") return create2d(canvas);
   if (prefer === "auto" && !webglUsable()) return create2d(canvas);
   try {
-    return new GLRenderer(canvas, { onFatal: opts.onFatal });
+    return new GLRenderer(canvas, { onFatal: opts.onFatal, onContextLost: opts.onContextLost, flat: opts.flat });
   } catch (e) {
     const tainted = !(e instanceof GLInitError) || e.contextCreated;
     // No context was created, so the canvas can still serve the fallback.

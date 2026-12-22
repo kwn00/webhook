@@ -77,6 +77,8 @@ export const LAYER_NAMES = ["sky", "backdrop", "buildings", "structures", "stree
 export interface GLRendererOptions {
   /** The WebGL context is gone for good; the renderer is inert. Called at most once. */
   onFatal?: () => void;
+  /** The context was just lost: nothing is drawn until it is back. Called from the context event. */
+  onContextLost?: () => void;
   /** Use the RGBA8 fallback path even when float targets work (testing). */
   forceLdr?: boolean;
   /** Check `gl.getError()` after every pass and log what it finds (slow). */

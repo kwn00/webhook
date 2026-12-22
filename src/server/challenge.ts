@@ -1,0 +1,26 @@
+import "server-only";
+import { SIM_VERSION } from "@/game/constants";
+import { FIRST_DAY, todayKey } from "@/game/day";
+import { getGhost } from "./db";
+import { parseDay, parsePlayer } from "./http";
+
+export interface ChallengePreview {
+  day: string;
+  name: string;
+  timeMs: number;
+}
+
+/** The run a challenge link points to, for its preview. Null when it does not exist or cannot be read: the link still opens the game. */
+export async function getChallengePreview(params: Promise<{ day: string; player: string }>): Promise<ChallengePreview | null> {
+  const p = await params;
+  const day = parseDay(p.day);
+  const player = parsePlayer(p.player);
+  if (day === null || player === null || day < FIRST_DAY || day > todayKey()) return null;
+  try {
+    const run = await getGhost(day, SIM_VERSION, player);
+    return run && { day, name: run.name, timeMs: run.timeMs };
+  } catch (err) {
+    console.error("[challenge] preview failed", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
