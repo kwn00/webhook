@@ -107,6 +107,11 @@ void main() {
   gl_Position = uShadowClip * vec4(rel, 1.0);
 #else
   gl_Position = project3(rel);
+#ifdef OUTLINE
+  // Same place on screen, but as deep as the far side of the body: only the silhouette is left, no lines along folds.
+  vec4 back = project3(rel - vec3(0.0, 0.0, 26.0));
+  gl_Position.z = back.z / back.w * gl_Position.w;
+#endif
   vRel = rel;
   vUv = aUv * ${glf(UV_SCALE)};
   vColor = aColor;
@@ -375,12 +380,15 @@ void main() {
     // LED screen: atlas strip scrolling behind an LED grid.
     vec2 uv = vUv;
     float row = floor(vSeed * 7.999);
-    vec2 a = vec2(fract(uv.x * vTint.a * 4.0 + uCam3.w * (0.03 + 0.05 * fract(vSeed * 13.0))), (row + clamp(uv.y, 0.02, 0.98)) / 8.0 * 0.5 + 0.5);
-    vec3 c = lin(texture(uAtlas, a).rgb);
+    float reel = uv.x * vTint.a * 4.0;
+    vec2 a = vec2(fract(reel + uCam3.w * (0.03 + 0.05 * fract(vSeed * 13.0))), (row + clamp(uv.y, 0.02, 0.98)) / 8.0 * 0.5 + 0.5);
+    // Derivatives of the unwrapped coordinate: the wrap must not pick a blurred mip.
+    vec2 g0 = vec2(reel, uv.y / 16.0);
+    vec3 c = lin(textureGrad(uAtlas, a, dFdx(g0), dFdy(g0)).rgb);
     float g = mix(1.0, (0.55 + 0.45 * sin(uv.y * 420.0)), clamp(1.6 - fwidth(uv.y) * 260.0, 0.0, 1.0));
     float glitch = step(0.985, hash21(vec2(floor(uCam3.w * 11.0), floor(uv.y * 14.0) + vSeed * 50.0)));
     c = mix(c, c.brg * 1.6, glitch);
-    emission = c * g * strength * 9.0 * vGlow.a;
+    emission = c * g * strength * 5.5 * vGlow.a;
     albedo = vec3(0.01);
     rough = 0.2;
   } else {
@@ -497,8 +505,8 @@ void main() {
   } else {
     // The courier's rim: light from the city behind, strongest from above, in the runner's own colour.
     // A fill keeps the suit readable in the darkest alley.
-    color = color * 1.15 + albedo * 0.16;
-    color += mix(vGlow.rgb, vec3(1.0), 0.25) * edge * (vTint.a - 1.0) * (0.75 + 0.45 * upK) * 2.6;
+    color = color * 1.2 + albedo * 0.2;
+    color += mix(vGlow.rgb, vec3(1.0), 0.4) * edge * (vTint.a - 1.0) * (0.35 + 0.65 * upK) * 1.3;
   }
 #endif
   color = color + emission;

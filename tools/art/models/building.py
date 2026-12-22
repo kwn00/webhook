@@ -413,7 +413,7 @@ def ground():
         hole = (-88, 6, 88, 80)
         wall(m, w, G, [hole], mat, reveal=12)
         uv = rects.get(f"shop_{k}", [0, 0, 0.18, 0.08])
-        m.quad([(-88, 6, -11), (88, 6, -11), (88, 80, -11), (-88, 80, -11)], M("plastic", (1, 1, 1), kind="atlas", strength=0.34), uv=((uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])))
+        m.quad([(-88, 6, -11), (88, 6, -11), (88, 80, -11), (-88, 80, -11)], M("plastic", (1, 1, 1), kind="atlas", strength=0.2), uv=((uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])))
         for x in (-88, -30, 30, 85):
             m.box((x, 6, -12), (x + 3, 80, -8), DARK, bevel=0.6, skip="ud")
         m.box((-88, 6, -12), (88, 9, -7), LIGHT_FRAME, bevel=0.6)
@@ -431,7 +431,7 @@ def ground():
         # fascia light box
         r = rects.get(f"hsign_{k}", [0, 0.1, 0.18, 0.15])
         m.box((-80, 88, 2), (80, 103, 12), DARK, bevel=1.4)
-        m.quad([(-77, 90, 12.3), (77, 90, 12.3), (77, 101.5, 12.3), (-77, 101.5, 12.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.5), uv=((r[0], r[3]), (r[2], r[3]), (r[2], r[1]), (r[0], r[1])))
+        m.quad([(-77, 90, 12.3), (77, 90, 12.3), (77, 101.5, 12.3), (-77, 101.5, 12.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.24), uv=((r[0], r[3]), (r[2], r[3]), (r[2], r[1]), (r[0], r[1])))
         m.subdivide(30)
         m.done(reach=40, ground=0, face_at=[0, 60, 20])
     # Shuttered bay with service door.
@@ -475,7 +475,7 @@ def signs():
         m = Model(f"vsign_{k}")
         w, h = 36, 144
         m.box((-w / 2, -h, 4), (w / 2, 0, 15), M("steel", (0.2, 0.21, 0.24)), bevel=1.6)
-        m.quad([(-w / 2 + 2, -h + 2, 15.3), (w / 2 - 2, -h + 2, 15.3), (w / 2 - 2, -2, 15.3), (-w / 2 + 2, -2, 15.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.55), uv=uv4(f"vsign_{k}"))
+        m.quad([(-w / 2 + 2, -h + 2, 15.3), (w / 2 - 2, -h + 2, 15.3), (w / 2 - 2, -2, 15.3), (-w / 2 + 2, -2, 15.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.24), uv=uv4(f"vsign_{k}"))
         for y in (-14, -h + 14):
             m.box((-3, y - 2, -1), (3, y + 2, 5), DARK, bevel=0.6)
         m.done(ao=False, face_at=[0, -h / 2, 15])
@@ -483,7 +483,7 @@ def signs():
         m = Model(f"hsign_{k}")
         w, h = 176, 44
         m.box((-w / 2, -h / 2, 2), (w / 2, h / 2, 11), M("steel", (0.2, 0.21, 0.24)), bevel=1.8)
-        m.quad([(-w / 2 + 2, -h / 2 + 2, 11.3), (w / 2 - 2, -h / 2 + 2, 11.3), (w / 2 - 2, h / 2 - 2, 11.3), (-w / 2 + 2, h / 2 - 2, 11.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.55), uv=uv4(f"hsign_{k}"))
+        m.quad([(-w / 2 + 2, -h / 2 + 2, 11.3), (w / 2 - 2, -h / 2 + 2, 11.3), (w / 2 - 2, h / 2 - 2, 11.3), (-w / 2 + 2, h / 2 - 2, 11.3)], M("plastic", (1, 1, 1), kind="atlas", strength=0.24), uv=uv4(f"hsign_{k}"))
         for x in (-60, 60):
             m.box((x - 2, h / 2 - 1, 0), (x + 2, h / 2 + 8, 8), DARK, bevel=0.6)
         m.done(ao=False, face_at=[0, 0, 11])
@@ -491,7 +491,7 @@ def signs():
         m = Model(f"neon_{k}")
         s = 40
         m.box((-s, -s, 1), (s, s, 5), M("steel", (0.13, 0.13, 0.15)), bevel=1.5)
-        m.quad([(-s + 1, -s + 1, 5.4), (s - 1, -s + 1, 5.4), (s - 1, s - 1, 5.4), (-s + 1, s - 1, 5.4)], M("plastic", (1, 1, 1), kind="atlas", strength=0.7), uv=uv4(f"neon_{k}"))
+        m.quad([(-s + 1, -s + 1, 5.4), (s - 1, -s + 1, 5.4), (s - 1, s - 1, 5.4), (-s + 1, s - 1, 5.4)], M("plastic", (1, 1, 1), kind="atlas", strength=0.5), uv=uv4(f"neon_{k}"))
         m.done(ao=False, face_at=[0, 0, 5])
 
 

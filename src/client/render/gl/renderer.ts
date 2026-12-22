@@ -165,9 +165,13 @@ class Ctx implements RenderCtx {
 }
 
 /** What the 3D picture wants from the post chain: its own reflections, less colour wash, less fringing on fine detail. */
+/** Lit surfaces come out softer than painted ones: a steeper tone curve gives the night its blacks back. */
+const SOLID_CONTRAST = 1.3;
+
 function gradeSolid(p: PostParams): void {
   p.reflection = 0;
   p.grade = 0.6;
+  p.contrast = Math.max(p.contrast, SOLID_CONTRAST);
   p.chroma = 0.0004;
   p.chromaSpeed = 0.0026;
 }

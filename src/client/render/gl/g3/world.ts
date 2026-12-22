@@ -102,9 +102,9 @@ export class World3 {
           this.scarf.pose(rig.scarf, sc.cam, this.hero.knotX, this.hero.knotY, this.hero.knotZ, f.t, 0.25);
           const s = lin3(th.secondary);
           const d = this.scarf.draw;
-          d.tint[0] = c[0] * 0.2 + s[0] * 0.8;
-          d.tint[1] = c[1] * 0.2 + s[1] * 0.8;
-          d.tint[2] = c[2] * 0.2 + s[2] * 0.8;
+          d.tint[0] = c[0] * 0.6 + s[0] * 0.4;
+          d.tint[1] = c[1] * 0.6 + s[1] * 0.4;
+          d.tint[2] = c[2] * 0.6 + s[2] * 0.4;
           d.tint[3] = 1.4;
           d.glow[0] = s[0];
           d.glow[1] = s[1];

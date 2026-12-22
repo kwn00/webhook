@@ -66,6 +66,27 @@ export interface CityContext {
   lights: LightSet;
 }
 
+interface Build extends CityContext {
+  /** Signs are dealt from shuffled decks, so the same one does not hang twice in a view. */
+  decks: Map<string, number[]>;
+}
+
+/** The next of `n` variants of a sign: all of them come up once before any comes back. */
+function deal(c: Build, name: string, n: number, rng: Rng): number {
+  let deck = c.decks.get(name);
+  if (!deck) c.decks.set(name, (deck = []));
+  if (deck.length === 0) {
+    for (let i = 0; i < n; i++) deck.push(i);
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng.next() * (i + 1));
+      const t = deck[i];
+      deck[i] = deck[j];
+      deck[j] = t;
+    }
+  }
+  return deck.pop() as number;
+}
+
 /** One rectangular volume clad in storey modules. */
 interface Block {
   x0: number;
@@ -82,6 +103,16 @@ interface Block {
   /** A building stands right against that wall, up to this height (y): the storeys behind it are left out. */
   coverL?: number;
   coverR?: number;
+  /** Rects (x0, y0, x1, y1) on the front wall that stand out or already carry a sign. */
+  taken?: number[][];
+}
+
+/** Modules standing out further than this (fire escapes, bay windows) would cut through a sign. */
+const FLAT = 22;
+
+function isFree(k: Block, x0: number, y0: number, x1: number, y1: number): boolean {
+  for (const t of k.taken ?? []) if (x0 < t[2] && x1 > t[0] && y0 < t[3] && y1 > t[1]) return false;
+  return true;
 }
 
 function pick<T>(rng: Rng, list: readonly T[]): T {
@@ -115,6 +146,7 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
         const t = (i + 0.5) * bw;
         const m = seed() < 0.24 ? Math.floor(seed() * style.modules.length) : base[i];
         b.put(style.modules[m], cx(t), y, cz(t), { yaw, sx, sy, tint: k.tint, seed: seed(), glow: 0xffffff, side: sideOf(t) });
+        if (front && b.reach(style.modules[m]) > FLAT) (k.taken ??= []).push([cx(t) - bw / 2, y - STOREY * sy, cx(t) + bw / 2, y]);
       }
       if (style.band && f > 0 && front) {
         for (let i = 0; i < bays; i++) b.put("band", cx((i + 0.5) * bw), y, cz((i + 0.5) * bw), { yaw, sx, tint: k.tint });
@@ -144,7 +176,7 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
 }
 
 /** Roof surface with its edges. `neon`: the glowing line of a playable roof. */
-function roof(b: StaticBuilder, c: CityContext, k: Block, neon: boolean): void {
+function roof(b: StaticBuilder, c: Build, k: Block, neon: boolean): void {
   const w = k.x1 - k.x0;
   const cx = (k.x0 + k.x1) / 2;
   b.put("roof", cx, k.top, k.zFront - 14, { sx: w / 100, sz: (k.depth - 14) / 100 });
@@ -184,7 +216,7 @@ function roof(b: StaticBuilder, c: CityContext, k: Block, neon: boolean): void {
 }
 
 /** Stand props on a roof between two depths, back to front, without overlaps. */
-function clutter(b: StaticBuilder, c: CityContext, k: Block, rng: Rng, density: number, front: number): void {
+function clutter(b: StaticBuilder, c: Build, k: Block, rng: Rng, density: number, front: number): void {
   const taken: [number, number, number, number][] = [];
   const back = k.zFront - k.depth + 26;
   const area = (k.x1 - k.x0) * (front - back);
@@ -212,7 +244,7 @@ function clutter(b: StaticBuilder, c: CityContext, k: Block, rng: Rng, density: 
     else if (name === "greenhouse") c.lights.add(x - 40, k.top - 40, z + 40, x + 40, k.top - 40, z + 40, 190, c.theme.secondary, 0.9);
     else if (name === "skylight") c.lights.add(x, k.top - 30, z, x, k.top - 30, z, 150, WARM, 0.7);
     else if (name === "neon_frame") {
-      const id = Math.floor(rng.next() * 8);
+      const id = deal(c, "hsign", 8, rng);
       b.put(`hsign_${id}`, x, k.top - 62, z + 6, { sx: 0.86, sy: 1.7, glow: 0xffffff });
       c.lights.add(x - 50, k.top - 60, z + 50, x + 50, k.top - 60, z + 50, 260, rng.next() < 0.5 ? c.theme.secondary : c.theme.accent, 1.3);
     }
@@ -223,42 +255,52 @@ const WARM: Rgb = { hex: 0xffb46a, r: 1, g: 0.71, b: 0.42 } as Rgb;
 const COOL: Rgb = { hex: 0xbfe0ff, r: 0.75, g: 0.88, b: 1 } as Rgb;
 
 /** Signs on a front wall. */
-function dress(b: StaticBuilder, c: CityContext, k: Block, rng: Rng, amount: number, light: number): void {
+function dress(b: StaticBuilder, c: Build, k: Block, rng: Rng, amount: number, light: number): void {
   const w = k.x1 - k.x0;
   const yMin = k.top + 40;
   const yMax = STREET_Y - GROUND - 40;
   if (yMax - yMin < 60) return;
   const color = (): Rgb => pick(rng, [c.theme.secondary, c.theme.accent, c.theme.secondary, c.theme.primary]);
   const n = Math.max(1, Math.round((w / 260) * amount));
+  const taken = (k.taken ??= []);
   for (let i = 0; i < n; i++) {
     const r = rng.next();
     const z = k.zFront;
     const col = color();
-    if (r < 0.55 && yMax - yMin > 150) {
-      const x = i === 0 ? (rng.next() < 0.5 ? k.x0 + 26 : k.x1 - 26) : k.x0 + 40 + rng.next() * (w - 80);
-      const s = 0.85 + rng.next() * 0.55;
-      const y = yMin + rng.next() * Math.max(1, yMax - yMin - 144 * s);
-      b.put(`vsign_${Math.floor(rng.next() * 10)}`, x, y, z + 26, { scale: s, flicker: rng.next() < 0.12 ? 0.8 : 0 });
-      c.lights.add(x, y + 20, z + 58, x, y + 124 * s, z + 58, 210, col, light, 0);
-    } else if (r < 0.85) {
-      const s = 0.8 + rng.next() * 0.6;
-      if (w < 190 * s) continue;
-      const x = k.x0 + 95 * s + rng.next() * (w - 190 * s);
-      const y = yMin + 20 + rng.next() * (yMax - yMin - 20);
-      b.put(`hsign_${Math.floor(rng.next() * 8)}`, x, y, z + 12, { scale: s });
-      c.lights.add(x - 70 * s, y, z + 50, x + 70 * s, y, z + 50, 210, col, light, 0);
-    } else {
-      const s = 0.8 + rng.next() * 0.5;
-      const x = k.x0 + 50 + rng.next() * (w - 100);
-      const y = yMin + 40 + rng.next() * Math.max(1, yMax - yMin - 60);
-      b.put(`neon_${Math.floor(rng.next() * 8)}`, x, y, z + 14, { scale: s, flicker: rng.next() < 0.3 ? 0.6 : 0 });
-      c.lights.add(x, y, z + 50, x, y, z + 50, 200, col, light, 0);
+    const kind = r < 0.55 && yMax - yMin > 150 ? "vsign" : r < 0.85 ? "hsign" : "neon";
+    const s = kind === "vsign" ? 0.85 + rng.next() * 0.55 : kind === "hsign" ? 0.8 + rng.next() * 0.6 : 0.8 + rng.next() * 0.5;
+    if (kind === "hsign" && w < 190 * s) continue;
+    // A few throws for a spot on plain wall, clear of the other signs.
+    for (let tries = 0; tries < 6; tries++) {
+      if (kind === "vsign") {
+        const x = i === 0 && tries < 2 ? (rng.next() < 0.5 ? k.x0 + 26 : k.x1 - 26) : k.x0 + 40 + rng.next() * (w - 80);
+        const y = yMin + rng.next() * Math.max(1, yMax - yMin - 144 * s);
+        if (!isFree(k, x - 24 * s, y - 6, x + 24 * s, y + 150 * s)) continue;
+        taken.push([x - 40 * s, y - 14, x + 40 * s, y + 158 * s]);
+        b.put(`vsign_${deal(c, "vsign", 10, rng)}`, x, y, z + 26, { scale: s, flicker: rng.next() < 0.12 ? 0.8 : 0 });
+        c.lights.add(x, y + 20, z + 58, x, y + 124 * s, z + 58, 210, col, light, 0);
+      } else if (kind === "hsign") {
+        const x = k.x0 + 95 * s + rng.next() * (w - 190 * s);
+        const y = yMin + 20 + rng.next() * (yMax - yMin - 20);
+        if (!isFree(k, x - 90 * s, y - 24 * s, x + 90 * s, y + 24 * s)) continue;
+        taken.push([x - 98 * s, y - 34 * s, x + 98 * s, y + 34 * s]);
+        b.put(`hsign_${deal(c, "hsign", 8, rng)}`, x, y, z + 12, { scale: s });
+        c.lights.add(x - 70 * s, y, z + 50, x + 70 * s, y, z + 50, 210, col, light, 0);
+      } else {
+        const x = k.x0 + 50 + rng.next() * (w - 100);
+        const y = yMin + 40 + rng.next() * Math.max(1, yMax - yMin - 60);
+        if (!isFree(k, x - 36 * s, y - 36 * s, x + 36 * s, y + 36 * s)) continue;
+        taken.push([x - 46 * s, y - 46 * s, x + 46 * s, y + 46 * s]);
+        b.put(`neon_${deal(c, "neon", 8, rng)}`, x, y, z + 14, { scale: s, flicker: rng.next() < 0.3 ? 0.6 : 0 });
+        c.lights.add(x, y, z + 50, x, y, z + 50, 200, col, light, 0);
+      }
+      break;
     }
   }
 }
 
 /** The collidable buildings. Wide ones are split into several fronts under one roof. */
-function playBuildings(b: StaticBuilder, props: StaticBuilder, c: CityContext): void {
+function playBuildings(b: StaticBuilder, props: StaticBuilder, c: Build): void {
   for (const s of c.level.solids) {
     if (s.kind !== "building" && s.kind !== "tower") continue;
     const rng = new Rng((s.style ^ 0x51f15e) >>> 0);
@@ -285,7 +327,7 @@ function playBuildings(b: StaticBuilder, props: StaticBuilder, c: CityContext): 
 }
 
 /** The block across the street: a dense wall of buildings with alleys, lower where the course is open sky. */
-function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: CityContext, x0: number, x1: number): void {
+function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: Build, x0: number, x1: number): void {
   const rng = new Rng((c.level.seed ^ 0x2a77b1) >>> 0);
   let x = x0;
   const blocks: Block[] = [];
@@ -313,7 +355,7 @@ function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: CityContext,
 }
 
 /** Rows of towers to the horizon. */
-function skyline(add: (z: number) => StaticBuilder, c: CityContext, x0: number, x1: number): void {
+function skyline(add: (z: number) => StaticBuilder, c: Build, x0: number, x1: number): void {
   const rng = new Rng((c.level.seed ^ 0x71c3d) >>> 0);
   const rows: [number, number, number, number, number][] = [
     // z, spacing, spread, scale min, scale max
@@ -341,7 +383,7 @@ function skyline(add: (z: number) => StaticBuilder, c: CityContext, x0: number, 
   }
 }
 
-function streets(b: StaticBuilder, props: StaticBuilder, c: CityContext, x0: number, x1: number): void {
+function streets(b: StaticBuilder, props: StaticBuilder, c: Build, x0: number, x1: number): void {
   const rng = new Rng((c.level.seed ^ 0x3391) >>> 0);
   const strip = (name: string, zf: number, zb: number, tint = 0xffffff): void => {
     for (let x = x0; x < x1; x += 800) b.put(name, x + 400, STREET_Y, zf, { sx: 8, sz: (zf - zb) / 100, seed: 0, tint });
@@ -396,7 +438,8 @@ function streets(b: StaticBuilder, props: StaticBuilder, c: CityContext, x0: num
 }
 
 /** All static sets of the city, ready for `Scene3.addStatic`. */
-export function buildCity(c: CityContext): StaticBuilder[] {
+export function buildCity(ctx: CityContext): StaticBuilder[] {
+  const c: Build = { ...ctx, decks: new Map() };
   const { level, pack } = c;
   let minX = Infinity;
   let maxX = -Infinity;

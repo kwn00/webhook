@@ -150,6 +150,12 @@ export class StaticBuilder {
     this.add(this.pack.find(name), x, y, z, p);
   }
 
+  /** How far a mesh stands out in front of its origin plane. */
+  reach(name: string): number {
+    const i = this.pack.find(name);
+    return i < 0 ? 0 : this.pack.info(i).max[2];
+  }
+
   build(): { data: Float32Array; runs: StaticRun[] } {
     const rows = this.rows;
     rows.sort((a, b) => a[0] - b[0] || a[17] - b[17] || a[1] - b[1]);

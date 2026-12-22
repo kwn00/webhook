@@ -18,6 +18,7 @@ import type { Scene3 } from "./scene";
 
 const RAIL_H = 9;
 const RING_COLLAPSE = 0.45;
+const CRANE_PAINT = 0xffb524;
 
 function flash(t: number, at: number, span: number): number {
   const u = (t - at) / span;
@@ -25,12 +26,12 @@ function flash(t: number, at: number, span: number): number {
 }
 
 /** Lattice mast from the street up to `top` (world y) at (x, z). */
-function mast(b: StaticBuilder, x: number, z: number, top: number, s = 1): void {
-  b.put("mast_base", x, STREET_Y, z, { scale: s });
+function mast(b: StaticBuilder, x: number, z: number, top: number, s = 1, tint = 0xffffff): void {
+  b.put("mast_base", x, STREET_Y, z, { scale: s, tint });
   const h = STREET_Y - 60 * s - top;
   const n = Math.max(1, Math.round(h / (100 * s)));
   const sy = h / n / 100;
-  for (let i = 0; i < n; i++) b.put("mast", x, STREET_Y - 60 * s - i * (h / n), z, { sx: s, sz: s, sy });
+  for (let i = 0; i < n; i++) b.put("mast", x, STREET_Y - 60 * s - i * (h / n), z, { sx: s, sz: s, sy, tint });
 }
 
 function rail(b: StaticBuilder, x: number, bottom: number, w: number): void {
@@ -64,7 +65,11 @@ export function buildStructures(level: Level, theme: GLTheme, pack: MeshPack, li
         b.put("bb_rail", cx, bottom - RAIL_H - 2, 0, { sx: s.w / 100 });
         b.put("bb_post", s.x + 3.5, cy, 0, { sy: ph / 100 });
         b.put("bb_post", s.x + s.w - 3.5, cy, 0, { sy: ph / 100 });
-        b.put("bb_corner", s.x, s.y, 14);
+        // One corner brace, rolled a quarter turn for each corner of the panel.
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 4;
+          b.put("bb_corner", i === 1 || i === 2 ? s.x + s.w - 7 : s.x + 7, i > 1 ? s.y + ph - 7 : s.y + 7, 14, { q: [0, 0, Math.sin(a), Math.cos(a)] });
+        }
         lights.add(s.x + 20, cy, 70, s.x + s.w - 20, cy, 70, 330, rng.next() < 0.5 ? theme.secondary : theme.accent, 1.6);
       } else {
         b.put("sign_frame", cx, cy, 12, { sx: s.w / 100, sy: ph / 100 });
@@ -79,26 +84,29 @@ export function buildStructures(level: Level, theme: GLTheme, pack: MeshPack, li
       rail(b, s.x, bottom, s.w);
       const n = Math.max(1, Math.round(s.w / 200));
       const sx = s.w / n / 200;
-      for (let i = 0; i < n; i++) b.put("rail_beam", s.x + (i + 0.5) * (s.w / n), bottom - RAIL_H, 0, { sx, sy: (s.h - RAIL_H) / 24 });
+      for (let i = 0; i < n; i++) b.put("rail_beam", s.x + (i + 0.5) * (s.w / n), bottom, 0, { sx, sy: s.h / 24 });
       const piers = Math.max(2, Math.round(s.w / 520));
       for (let i = 0; i < piers; i++) {
         const x = s.x + ((i + 0.5) * s.w) / piers;
-        const k = (STREET_Y - bottom) / 200;
-        b.put("rail_pier", x, bottom - 2, 0, { sy: k });
+        // The head keeps its proportions; only the column below it stretches.
+        const rest = STREET_Y - bottom - 200;
+        b.put("rail_pier", x, bottom, 0, { sy: rest < 0 ? (STREET_Y - bottom) / 200 : 1 });
+        const m = rest > 0 ? Math.max(1, Math.round(rest / 200)) : 0;
+        for (let j = 0; j < m; j++) b.put("rail_column", x, bottom + 200 + (j * rest) / m, 0, { sy: rest / m / 200 });
       }
     } else if (s.kind === "crane") {
       rail(b, s.x, bottom, s.w);
       const n = Math.max(1, Math.round(s.w / 100));
       const sx = s.w / n / 100;
-      for (let i = 0; i < n; i++) b.put("crane_jib", s.x + (i + 0.5) * (s.w / n), bottom - RAIL_H, 0, { sx, sy: (s.h - RAIL_H + 6) / 22 });
+      for (let i = 0; i < n; i++) b.put("crane_jib", s.x + (i + 0.5) * (s.w / n), bottom, 0, { sx, sy: s.h / 22 });
       const mx = s.x + 150;
-      mast(b, mx, -52, bottom + 6, 1.1);
-      b.put("crane_cab", mx, bottom + 4, -40);
+      mast(b, mx, -52, bottom + 6, 1.1, CRANE_PAINT);
+      b.put("crane_cab", mx, bottom, -52);
       b.put("crane_head", mx, s.y, -6);
-      b.put("crane_weight", s.x + 38, s.y + 4, 0);
-      cable(b, mx, s.y - 116, s.x + 40, s.y - 18, -6);
-      cable(b, mx, s.y - 116, s.x + s.w * 0.55, s.y - 24, -6);
-      cable(b, mx, s.y - 116, s.x + s.w * 0.9, s.y - 24, -6);
+      b.put("crane_weight", s.x + 38, bottom + 1, -24);
+      cable(b, mx - 14.8, s.y - 105.4, s.x + 40, s.y - 18, -6);
+      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.55, s.y - 24, -6);
+      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.9, s.y - 24, -6);
       const bx = s.x + s.w * 0.72;
       cable(b, bx, s.y, bx, s.y + 150, -34);
       b.put("crane_block", bx, s.y + 150, -34);
