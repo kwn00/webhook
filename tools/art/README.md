@@ -48,7 +48,9 @@ A surface is `M(material, colour, kind=, slot=, strength=)`:
 - kind `screen`: animated LED screen, uv 0..1
 - kind `facade`: far-away buildings, windows generated in the shader
 
-Each module in `models/` exposes `build()`, which registers its meshes.
+Each module in `models/` exposes `build()`, which registers its meshes. Modules
+build in parallel (`--jobs`) and are cached in `.cache/` until their source, the
+library or the atlas layout changes.
 `lib/preview.py` renders contact sheets with Cycles.
 
 ## Textures (`textures/`)
@@ -56,7 +58,9 @@ Each module in `models/` exposes `build()`, which registers its meshes.
 - `materials.build(name)` -> 1536 x 512 image, three 512 px tiling squares side
   by side: albedo (display space) | normal.x, normal.y (y = down the image),
   roughness | height, ambient occlusion, 0. The world size of a repeat is in
-  `src/client/render/gl/g3/materials.ts`.
+  `src/client/render/gl/g3/materials.ts`. `build.py` stores it as 3 x 2 squares
+  with each data channel as its own grey plane: WebP halves the resolution of
+  colour, which would blur the normals.
 - `atlas.build()` -> 2048 x 2048 image + `{name: [u0, v0, u1, v1]}` (v down).
   Top half: signs, posters, shop fronts, decals. Bottom half: eight 2048 x 128
   LED strips that tile horizontally.

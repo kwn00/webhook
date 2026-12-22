@@ -7,6 +7,7 @@ Points are N x 3 arrays (x forward, y up, z towards the viewer). A field is any
 function P -> N distances, negative inside. Fields need not be exact, only
 roughly unit-slope near the surface.
 """
+import heapq
 import math
 
 import bpy
@@ -549,6 +550,141 @@ def split(P, T, tag, g, new, f=None, snap=0.28):
     return np.concatenate([P, np.array(extra)]), np.concatenate(outT), np.concatenate(outG)
 
 
+def simplify(P, T, tag, tris, dense=None):
+    """Quadric half-edge collapse down to `tris` triangles that keeps the borders between tags (and open edges) in shape.
+    dense: 0..1 per vertex, regions that should keep an even, finer mesh (joints)."""
+    n = len(T)
+    if n <= tris:
+        return P, T, tag
+    X = P.tolist()
+    T = T.tolist()
+    tag = tag.tolist()
+    dense = [0.0] * len(X) if dense is None else dense.tolist()
+    alive = [True] * n
+    star = [set() for _ in X]
+    for i, t in enumerate(T):
+        for v in t:
+            star[v].add(i)
+
+    def plane(a, b, c):
+        ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        L = math.sqrt(nx * nx + ny * ny + nz * nz)
+        return (nx / L, ny / L, nz / L, L / 2) if L > 1e-12 else (0.0, 0.0, 0.0, 0.0)
+
+    def quadric(nx, ny, nz, p, w):
+        d = -(nx * p[0] + ny * p[1] + nz * p[2])
+        return (w * nx * nx, w * nx * ny, w * nx * nz, w * nx * d, w * ny * ny, w * ny * nz, w * ny * d, w * nz * nz, w * nz * d, w * d * d)
+
+    Q = [(0.0,) * 10 for _ in X]
+    add = lambda a, b: tuple(x + y for x, y in zip(a, b))
+    edges = {}
+    for i, t in enumerate(T):
+        a, b, c = (X[v] for v in t)
+        nx, ny, nz, ar = plane(a, b, c)
+        q = quadric(nx, ny, nz, a, ar)
+        for v in t:
+            Q[v] = add(Q[v], q)
+        for k in range(3):
+            u, v = t[k], t[(k + 1) % 3]
+            edges.setdefault((u, v) if u < v else (v, u), []).append(i)
+    border = set()
+    count = [0] * len(X)
+    for (u, v), f in edges.items():
+        if len(f) != 2 or tag[f[0]] != tag[f[1]]:
+            border.add((u, v))
+            count[u] += 1
+            count[v] += 1
+            for i in f:
+                a, b, c = (X[w] for w in T[i])
+                nx, ny, nz, _ = plane(a, b, c)
+                ex, ey, ez = X[v][0] - X[u][0], X[v][1] - X[u][1], X[v][2] - X[u][2]
+                mx, my, mz = ey * nz - ez * ny, ez * nx - ex * nz, ex * ny - ey * nx
+                L = math.sqrt(mx * mx + my * my + mz * mz)
+                if L > 1e-9:
+                    q = quadric(mx / L, my / L, mz / L, X[u], L * L * 6)
+                    Q[u], Q[v] = add(Q[u], q), add(Q[v], q)
+
+    def cost(v, u):
+        q = add(Q[v], Q[u])
+        x, y, z = X[u]
+        e = q[0] * x * x + 2 * q[1] * x * y + 2 * q[2] * x * z + 2 * q[3] * x + q[4] * y * y + 2 * q[5] * y * z + 2 * q[6] * y + q[7] * z * z + 2 * q[8] * z + q[9]
+        a = X[v]
+        L2 = (a[0] - x) ** 2 + (a[1] - y) ** 2 + (a[2] - z) ** 2
+        return max(e, 0.0) + L2 * (0.0004 + 0.02 * (dense[v] + dense[u]) * L2)
+
+    key = lambda a, b: (a, b) if a < b else (b, a)
+    stamp = [0] * len(X)
+    heap = []
+
+    def push(v, u):
+        if count[v] == 0 or (count[v] == 2 and key(u, v) in border):
+            heapq.heappush(heap, (cost(v, u), v, u, stamp[v], stamp[u]))
+
+    for u, v in edges:
+        push(u, v)
+        push(v, u)
+    left = n
+    while left > tris and heap:
+        _, v, u, sv, su = heapq.heappop(heap)
+        if stamp[v] != sv or stamp[u] != su or stamp[v] < 0 or stamp[u] < 0:
+            continue
+        both = star[v] & star[u]
+        nv = {w for i in star[v] for w in T[i]} - {v}
+        nu = {w for i in star[u] for w in T[i]} - {u}
+        if not both or len((nv & nu)) != len(both):
+            continue
+        ok = True
+        for i in star[v] - both:
+            t = T[i]
+            o = plane(*(X[w] for w in t))
+            m = plane(*(X[u if w == v else w] for w in t))
+            if m[3] < 1e-5 or o[0] * m[0] + o[1] * m[1] + o[2] * m[2] < 0.55:
+                ok = False
+                break
+            # No needles.
+            a, b, c = (X[u if w == v else w] for w in t)
+            e = max(sum((p - q) ** 2 for p, q in zip(g, h)) for g, h in ((a, b), (b, c), (c, a)))
+            if m[3] < 0.035 * e and m[3] < o[3]:
+                ok = False
+                break
+        if not ok:
+            continue
+        for w in nv - {u}:
+            if key(v, w) in border:
+                border.discard(key(v, w))
+                if key(u, w) in border:
+                    count[w] -= 1
+                    count[u] -= 1
+                else:
+                    border.add(key(u, w))
+                    count[u] += 1
+        if key(u, v) in border:
+            border.discard(key(u, v))
+            count[u] -= 1
+        for i in both:
+            alive[i] = False
+            left -= 1
+            for w in T[i]:
+                star[w].discard(i)
+        for i in list(star[v]):
+            T[i] = [u if w == v else w for w in T[i]]
+            star[u].add(i)
+        star[v] = set()
+        Q[u] = add(Q[u], Q[v])
+        dense[u] = max(dense[u], dense[v])
+        stamp[v] = -1
+        stamp[u] += 1
+        for w in {w for i in star[u] for w in T[i]} - {u}:
+            push(u, w)
+            push(w, u)
+    keep = [i for i in range(n) if alive[i]]
+    T = np.array([T[i] for i in keep])
+    used, inv = np.unique(T.reshape(-1), return_inverse=True)
+    return P[used], inv.reshape(-1, 3), np.array(tag)[keep]
+
+
 def corner_normals(f, P, T, sharp=50.0, e=0.07):
     """Per-corner normals from the sculpt. Corners whose vertex normal is more than `sharp` degrees off their face are
     sampled a little inside the face instead, which keeps hard edges crisp without splitting smooth areas."""
@@ -567,6 +703,21 @@ def corner_normals(f, P, T, sharp=50.0, e=0.07):
         wrong = (n * face).sum(1) < lim
         n[wrong] = face[wrong]
         out[bad] = n
+        # One normal per smooth side of the edge: average corners that nearly agree.
+        t, k = np.where(bad)
+        v = T[t, k]
+        order = np.argsort(v, kind="stable")
+        cuts = np.flatnonzero(np.diff(v[order])) + 1
+        for g in np.split(order, cuts):
+            left = list(g)
+            while left:
+                a = out[t[left[0]], k[left[0]]]
+                near = [i for i in left if out[t[i], k[i]] @ a > 0.9]
+                m = sum(out[t[i], k[i]] for i in near)
+                m = m / np.linalg.norm(m)
+                for i in near:
+                    out[t[i], k[i]] = m
+                left = [i for i in left if i not in near]
     return out
 
 

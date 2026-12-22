@@ -44,16 +44,20 @@ low). Tubes are line lights with a representative-point highlight.
 
 Geometry is instanced. Static sets are built once per level (`city.ts`,
 `course.ts`), grouped by mesh, 340-unit height band and facing, sorted by x, so
-a frame issues one binary-searched range per group. Meshes carry a level of
-detail for free: their triangles are ordered by importance, and a prefix of the
-index range (`lite`) is the model without its small fittings, used by the
-shadow map and on "low".
+a frame issues one binary-searched range per group. Two kinds of level of detail:
+facade modules have a `<name>_far` twin (the same shape without chamfers) for the
+block across the street, shadows and "low"; everything else has its triangles
+ordered by importance, and a prefix of the index range (`lite`) is the model
+without its small fittings. Walls hidden behind a neighbour are not built.
+Typical load at 1280x720: 0.7 to 1.0 M triangles and 300 to 400 draws on high.
 
 The courier (`hero.ts`) is a skinned mesh posed from the 2D rig
 (`layers/actors-rig.ts`): each joint pair becomes a bone rotation in the body's
 own plane, then the body turns 24 degrees out of profile, twists at the
-shoulders and swings round through the front when it changes direction. Ghosts
-are the same model as holograms.
+shoulders and swings round through the front when it changes direction. A contour
+pass (the body once more, slightly fatter, back faces only, in the primary
+colour) keeps it readable in front of anything; its width never drops below
+0.8 CSS px. Ghosts are the lighter `hero_lod` as holograms.
 
 ## Files
 
@@ -85,7 +89,7 @@ the switch happens between runs.
 | edges | 4x MSAA | none |
 | shadows, normal maps, room parallax, reflections, rain rings | on | off |
 | lights per cell | 12 | 5 |
-| fittings (`lite` meshes), far roof clutter, half the traffic lanes | all | reduced |
+| chamfers and fittings, far roof clutter, half the traffic lanes | all | reduced |
 | pixel budget | 1920 x 1100 | same, DPR 1.5 |
 
 The frame-time governor lowers the resolution first, then switches to "low",
