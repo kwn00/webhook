@@ -99,6 +99,73 @@ describe("asset files", () => {
   });
 });
 
+/** x range, scale and glow gain of every instance of the named meshes in a set. */
+function placed(s: StaticBuilder, name: RegExp): { x: number; z: number; sx: number; gain: number }[] {
+  const { data, runs } = s.build();
+  return runs
+    .filter((r) => name.test(pack.meshes[r.mesh].name))
+    .flatMap((r) => Array.from({ length: r.count }, (_, k) => (r.first + k) * REC_FLOATS))
+    .map((o) => ({ x: data[o], z: data[o + 2], sx: data[o + 6], gain: data[o + 9] }));
+}
+
+describe("the ground under the towers", () => {
+  const { sets, level } = build("2026-12-24", pack);
+  const far = sets.filter((s) => s.opts.zFar < -7000 && placed(s, /^road$/).length > 0);
+
+  it("is a set of its own, culled with its own depth", () => {
+    expect(far.length).toBe(1);
+    const s = far[0];
+    const road = pack.info(pack.find("road"));
+    for (const t of placed(s, /./)) expect(t.z).toBeLessThanOrEqual(s.opts.zNear as number);
+    expect(road.max[0] - road.min[0]).toBeCloseTo(100, 0);
+  });
+
+  it.each([
+    [1280, 720, 0.92],
+    [1280, 720, 0.77],
+    [844, 390, 0.42],
+    [390, 844, 0.41],
+    [3440, 1440, 1.8],
+  ])("fills the picture at %i x %i, zoom %f, from the street up to a tower roof", (w, h, zoom) => {
+    const s = far[0];
+    const tiles = placed(s, /^road$/);
+    const left = Math.min(...tiles.map((t) => t.x - 50 * t.sx));
+    const right = Math.max(...tiles.map((t) => t.x + 50 * t.sx));
+    const view = new View();
+    const cam = new Camera3();
+    view.setSize(w, h, w, h);
+    for (const x of [level.start.x, (level.start.x + level.finishX) / 2, level.finishX]) {
+      for (const y of [1150, 700, 150]) {
+        view.setCamera({ x, y, zoom, shakeX: 0, shakeY: 0 });
+        cam.update(view);
+        // As `Scene3.drawInstances` culls: the street line has to be in the vertical range of the set.
+        expect(Math.max(cam.maxY(s.opts.zNear as number), cam.maxY(s.opts.zFar))).toBeGreaterThan(STREET_Y);
+        // The last row of towers stands on ground from edge to edge.
+        expect(left).toBeLessThan(cam.minX(-6700));
+        expect(right).toBeGreaterThan(cam.maxX(-6700));
+      }
+    }
+  });
+});
+
+describe("signs that cannot be hooked", () => {
+  it.each(DAYS)("are dim on the walls across the street and never stand free on a roof there (%s)", (day) => {
+    const { sets } = build(day, pack);
+    let walls = 0;
+    for (const s of sets) {
+      for (const t of placed(s, /^(hsign|vsign|neon)_\d/)) {
+        if (t.z > -400) continue;
+        // On the wall: a hand's breadth in front of the block's front face, never back on its roof.
+        expect(t.z).toBeGreaterThan(-544 - 2 * 14);
+        expect(t.gain).toBeLessThan(0.8);
+        walls++;
+      }
+      expect(placed(s, /^neon_frame/).filter((t) => t.z < -400)).toEqual([]);
+    }
+    expect(walls).toBeGreaterThan(30);
+  });
+});
+
 describe("the 3D city", () => {
   it.each(DAYS)("of %s is sane, sorted and bounded", (day) => {
     const { sets, lights, level } = build(day, pack);

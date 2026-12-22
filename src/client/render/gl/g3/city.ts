@@ -31,6 +31,13 @@ export const ROAD_NEAR = -330;
 export const ROAD_FAR = -482;
 const ROW1_Z = -544;
 const ROW1_DEPTH = 270;
+/** The ground beyond the block across the street, out to the last row of towers. */
+const FAR_GROUND_Z = ROW1_Z - 330;
+const FAR_GROUND_DEPTH = 6200;
+/** Where it ends and the sky begins. */
+export const HORIZON_Z = FAR_GROUND_Z - FAR_GROUND_DEPTH;
+/** How far that ground goes on beyond the ends of the course: at its far edge a wide picture sees this much further to the side. */
+const FAR_GROUND_SIDE = 8000;
 /** Nothing may stand on a roof in front of this depth: the courier's lane. */
 const LANE_BACK = -46;
 
@@ -70,6 +77,14 @@ interface Build extends CityContext {
   /** Signs are dealt from shuffled decks, so the same one does not hang twice in a view. */
   decks: Map<string, number[]>;
 }
+
+/**
+ * Signs out of reach carry the same artwork as the ones that can be hooked, so they are dimmer (`Place.gain`):
+ * boards of the same shape most of all, upright signs and neon figures less.
+ */
+const BOARD_ACROSS = 0.5;
+const SIGN_ACROSS = 0.72;
+const SCREEN_FAR = 0.5;
 
 /** The next of `n` variants of a sign: all of them come up once before any comes back. */
 function deal(c: Build, name: string, n: number, rng: Rng): number {
@@ -245,6 +260,8 @@ function clutter(b: StaticBuilder, c: Build, k: Block, rng: Rng, density: number
       if (r <= 0) break;
     }
     const [name, hw, dp] = p;
+    // A board standing free on a roof across the street looks just like a sign of the course: nothing tells that a rope flies through it.
+    if (name === "neon_frame" && front < ROAD_FAR) continue;
     if (k.x1 - k.x0 < hw * 2 + 40 || front - back < dp) continue;
     const x = k.x0 + 20 + hw + rng.next() * (k.x1 - k.x0 - 40 - 2 * hw);
     const z = back + dp / 2 + rng.next() * (front - back - dp);
@@ -267,20 +284,22 @@ function clutter(b: StaticBuilder, c: Build, k: Block, rng: Rng, density: number
 const WARM: Rgb = { hex: 0xffb46a, r: 1, g: 0.71, b: 0.42 } as Rgb;
 const COOL: Rgb = { hex: 0xbfe0ff, r: 0.75, g: 0.88, b: 1 } as Rgb;
 
-/** Signs on a front wall. */
-function dress(b: StaticBuilder, c: Build, k: Block, rng: Rng, amount: number, light: number): void {
+/** Signs on a front wall. `across`: on the far side of the street, where nothing can be hooked. */
+function dress(b: StaticBuilder, c: Build, k: Block, rng: Rng, across: boolean): void {
   const w = k.x1 - k.x0;
   const yMin = k.top + 40;
   const yMax = STREET_Y - GROUND - 40;
   if (yMax - yMin < 60) return;
   const color = (): Rgb => pick(rng, [c.theme.secondary, c.theme.accent, c.theme.secondary, c.theme.primary]);
-  const n = Math.max(1, Math.round((w / 260) * amount));
+  const n = Math.max(1, Math.round((w / 260) * (across ? 1.5 : 1)));
   const taken = (k.taken ??= []);
   for (let i = 0; i < n; i++) {
     const r = rng.next();
     const z = k.zFront;
     const col = color();
     const kind = r < 0.55 && yMax - yMin > 150 ? "vsign" : r < 0.85 ? "hsign" : "neon";
+    const gain = !across ? 1 : kind === "hsign" ? BOARD_ACROSS : SIGN_ACROSS;
+    const light = across ? 1.6 * gain : 1.25;
     const s = kind === "vsign" ? 0.85 + rng.next() * 0.55 : kind === "hsign" ? 0.8 + rng.next() * 0.6 : 0.8 + rng.next() * 0.5;
     if (kind === "hsign" && w < 190 * s) continue;
     // A few throws for a spot on plain wall, clear of the other signs.
@@ -290,21 +309,21 @@ function dress(b: StaticBuilder, c: Build, k: Block, rng: Rng, amount: number, l
         const y = yMin + rng.next() * Math.max(1, yMax - yMin - 144 * s);
         if (!isFree(k, x - 24 * s, y - 6, x + 24 * s, y + 150 * s)) continue;
         taken.push([x - 40 * s, y - 14, x + 40 * s, y + 158 * s]);
-        b.put(`vsign_${deal(c, "vsign", 10, rng)}`, x, y, z + 26, { scale: s, flicker: rng.next() < 0.12 ? 0.8 : 0 });
+        b.put(`vsign_${deal(c, "vsign", 10, rng)}`, x, y, z + 26, { scale: s, gain, flicker: rng.next() < 0.12 ? 0.8 : 0 });
         c.lights.add(x, y + 20, z + 58, x, y + 124 * s, z + 58, 210, col, light, 0);
       } else if (kind === "hsign") {
         const x = k.x0 + 95 * s + rng.next() * (w - 190 * s);
         const y = yMin + 20 + rng.next() * (yMax - yMin - 20);
         if (!isFree(k, x - 90 * s, y - 24 * s, x + 90 * s, y + 24 * s)) continue;
         taken.push([x - 98 * s, y - 34 * s, x + 98 * s, y + 34 * s]);
-        b.put(`hsign_${deal(c, "hsign", 8, rng)}`, x, y, z + 12, { scale: s });
+        b.put(`hsign_${deal(c, "hsign", 8, rng)}`, x, y, z + 12, { scale: s, gain });
         c.lights.add(x - 70 * s, y, z + 50, x + 70 * s, y, z + 50, 210, col, light, 0);
       } else {
         const x = k.x0 + 50 + rng.next() * (w - 100);
         const y = yMin + 40 + rng.next() * Math.max(1, yMax - yMin - 60);
         if (!isFree(k, x - 36 * s, y - 36 * s, x + 36 * s, y + 36 * s)) continue;
         taken.push([x - 46 * s, y - 46 * s, x + 46 * s, y + 46 * s]);
-        b.put(`neon_${deal(c, "neon", 8, rng)}`, x, y, z + 14, { scale: s, flicker: rng.next() < 0.3 ? 0.6 : 0 });
+        b.put(`neon_${deal(c, "neon", 8, rng)}`, x, y, z + 14, { scale: s, gain, flicker: rng.next() < 0.3 ? 0.6 : 0 });
         c.lights.add(x, y, z + 50, x, y, z + 50, 200, col, light, 0);
       }
       break;
@@ -331,7 +350,7 @@ function playBuildings(b: StaticBuilder, props: StaticBuilder, c: Build): void {
         left: i === 0, right: i === fronts - 1, lane: true,
       };
       clad(b, k, rng);
-      dress(b, c, k, rng, 1, 1.25);
+      dress(b, c, k, rng, false);
     }
     const whole: Block = { x0: s.x, x1: s.x + s.w, top: s.y, zFront: FRONT_Z, depth: DEPTH, style: 0, tint: 0xffffff, shops: false, left: true, right: true };
     roof(b, c, whole, true);
@@ -363,7 +382,7 @@ function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: Build, x0: n
     clad(b, k, rng);
     roof(b, c, k, false);
     clutter(props, c, k, rng, 0.8, k.zFront - 24);
-    dress(b, c, k, rng, 1.5, 1.6);
+    dress(b, c, k, rng, true);
   }
 }
 
@@ -390,7 +409,7 @@ function skyline(add: (z: number) => StaticBuilder, c: Build, x0: number, x1: nu
       const p: Place = { scale: s, sy: 0.8 + rng.next() * 0.5, tint: pick(rng, tints), glow: pick(rng, glow), seed: rng.next(), yaw: rng.next() < 0.3 ? (rng.next() - 0.5) * 0.9 : 0 };
       b.put(`tower_${id}`, x, STREET_Y, zz, p);
       if (z > -2800 && rng.next() < 0.3) {
-        b.put("sky_screen", x + (rng.next() - 0.5) * 80, STREET_Y - (420 + rng.next() * 500) * s, zz + 230 * s, { scale: (0.9 + rng.next() * 0.9) * Math.max(1, s), tintA: 0.05 + rng.next() * 0.05, seed: rng.next(), gain: 0.8 });
+        b.put("sky_screen", x + (rng.next() - 0.5) * 80, STREET_Y - (420 + rng.next() * 500) * s, zz + 230 * s, { scale: (0.9 + rng.next() * 0.9) * Math.max(1, s), tintA: 0.05 + rng.next() * 0.05, seed: rng.next(), gain: SCREEN_FAR });
       }
     }
   }
@@ -404,8 +423,7 @@ function streets(b: StaticBuilder, props: StaticBuilder, c: Build, x0: number, x
   strip("road", 760, 90);
   strip("pavement", 90, ROAD_NEAR);
   strip("road", ROAD_NEAR, ROAD_FAR);
-  strip("pavement", ROAD_FAR, ROW1_Z - 330);
-  for (let x = x0; x < x1; x += 1600) b.put("road", x + 800, STREET_Y + 1, ROW1_Z - 330, { sx: 16, sz: 62, seed: 0 });
+  strip("pavement", ROAD_FAR, FAR_GROUND_Z);
   for (let x = x0; x < x1; x += 100) {
     b.put("kerb", x + 50, STREET_Y, ROAD_NEAR);
     b.put("kerb", x + 50, STREET_Y, ROAD_FAR);
@@ -450,6 +468,11 @@ function streets(b: StaticBuilder, props: StaticBuilder, c: Build, x0: number, x
   }
 }
 
+/** Asphalt under the towers. A set of its own: culled with the depth of the street it vanished under a high camera. */
+function farGround(b: StaticBuilder, x0: number, x1: number): void {
+  for (let x = x0 - FAR_GROUND_SIDE; x < x1 + FAR_GROUND_SIDE; x += 1600) b.put("road", x + 800, STREET_Y + 1, FAR_GROUND_Z, { sx: 16, sz: FAR_GROUND_DEPTH / 100, seed: 0 });
+}
+
 /** All static sets of the city, ready for `Scene3.addStatic`. */
 export function buildCity(ctx: CityContext): StaticBuilder[] {
   const c: Build = { ...ctx, decks: new Map() };
@@ -467,6 +490,7 @@ export function buildCity(ctx: CityContext): StaticBuilder[] {
   const near = new StaticBuilder(pack, { zNear: FRONT_Z + 60, zFar: BACK_Z, shadows: true });
   const nearProps = new StaticBuilder(pack, { zNear: FRONT_Z, zFar: BACK_Z, shadows: true });
   const ground = new StaticBuilder(pack, { zNear: 120, zFar: -900 });
+  const beyond = new StaticBuilder(pack, { zNear: FAR_GROUND_Z, zFar: HORIZON_Z });
   const streetProps = new StaticBuilder(pack, { zNear: ROAD_NEAR + 60, zFar: ROAD_FAR - 60 });
   const row1 = new StaticBuilder(pack, { zNear: ROW1_Z + 60, zFar: ROW1_Z - ROW1_DEPTH - 30, far: true });
   const row1Props = new StaticBuilder(pack, { zNear: ROW1_Z, zFar: ROW1_Z - ROW1_DEPTH - 30, highOnly: true });
@@ -474,6 +498,7 @@ export function buildCity(ctx: CityContext): StaticBuilder[] {
   const x0 = minX - 1500;
   const x1 = maxX + 1500;
   streets(ground, streetProps, c, x0, x1);
+  farGround(beyond, x0, x1);
   acrossTheStreet(row1, row1Props, c, x0, x1);
   const rows: StaticBuilder[] = [];
   skyline(
@@ -486,7 +511,7 @@ export function buildCity(ctx: CityContext): StaticBuilder[] {
     minX,
     maxX,
   );
-  return [near, nearProps, streetProps, ground, row1, row1Props, ...rows];
+  return [near, nearProps, streetProps, ground, row1, row1Props, beyond, ...rows];
 }
 
 export type { Solid };

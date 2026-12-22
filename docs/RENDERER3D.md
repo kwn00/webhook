@@ -25,7 +25,13 @@ z    0            courier, rope, drones, rings, hook undersides
 z -330 .. -482    the street behind the course: four lanes
 z -544 .. -814    the block across the street (same storey modules, no collision)
 z -1080 .. -6500  five rows of towers with procedural facades, into the haze
+z  -874 .. -7074  the ground they stand on, 8000 units beyond both ends of the course
 ```
+
+A static set is culled with the range of depths it declares (`zNear`, `zFar`):
+what lies far behind the rest needs a set of its own, or it disappears where the
+picture still shows it. The sky, a 2D layer, is hung so that its horizon (glow,
+sun, moon) sits on the far edge of that ground (`HORIZON_Z`).
 
 ## Frame
 
@@ -83,10 +89,17 @@ The title screen stays dark behind a progress line until the assets are there
 (at most 9 s); a run never waits. If they arrive after the 2D city was shown,
 the switch happens between runs.
 
+With `flat` (data saver, a device known to be too slow) nothing is downloaded and
+the 2D city draws at once. While it stands in for the 3D one, for whatever
+reason, `setQuality` with either quality is the player's wish for the 3D city: it
+is fetched, and shown between runs. Calls that belong to the set-up do not count:
+the ones before the first 2D frame, right after `createRenderer` or `simplify()`.
+
 `assets.ts` keeps only the mesh pack and the compressed image files. Every
 `loadGfx()` decodes fresh bitmaps, and whoever got them hands them back with
 `releaseGfx()` as soon as they are on the GPU: decoded they take more than
-100 MB. After a lost context the same files are decoded again; nothing is
+100 MB. After a lost context, or when "high" follows "low" and wants the
+full-size material sheets, the same files are decoded again; nothing is
 downloaded twice.
 
 ## Quality
@@ -96,17 +109,29 @@ downloaded twice.
 | edges | 4x MSAA | 4x MSAA on phone-sized screens, else none |
 | shadows, normal maps, room parallax, reflections, rain rings | on | off |
 | lights per cell | 12 | 5 |
+| material sheets | 512 px | 256 px |
 | chamfers and fittings, far roof clutter, half the traffic lanes | all | reduced |
 | pixel budget | 1920 x 1100 | same, DPR 1.5 |
+| textures and meshes | 91 MB | 59 MB |
+| targets at 1280x720, shadow map (16 MB) included | 69 MB | 13 MB |
+| targets at 844x390, DPR 2 / 1.5 | 91 MB | 42 MB |
+
+The step down to "low" halves the sheets on the GPU at once; the step up loads
+them between runs. Of the 59 MB the sign atlas is 21, the sheets 11, the meshes
+and rooms 14, the layers on top 12. After a visit to the 2D city the shared
+sprite atlas stays 5 MB larger.
 
 Two governors watch the frame time (`src/client/render/governor.ts`).
 `ResolutionGovernor` lowers the internal resolution first. When that is spent
-or does not help, `DetailGovernor` asks for "low", and after that for the 2D
-city (`GameRenderer.simplify`). A step is taken between runs, or at once when
-the game crawls (above 45 ms a frame). "low" is on trial: if it is not clearly
-faster, the pace is set by something else, such as a 30 fps power saving mode,
-and "high" comes back. The saved setting is never touched: a step lasts for the
-visit, or until the player picks a quality.
+or does not help, `DetailGovernor` asks for "low", after that for the 2D city
+(`GameRenderer.simplify`), and where even that crawls for the Canvas 2D renderer;
+a device that is hopelessly slow (above 90 ms a frame) skips "low". A step is taken
+between runs, or at once when the game crawls (above 45 ms a frame). "low" is on
+trial: if it is not clearly faster, the pace is set by something else, such as a
+30 fps power saving mode, and "high" comes back. The saved setting is never
+touched: a step that proved itself is remembered for two weeks (`loadDetail` in
+`storage.ts`; bump `RENDER_COST` there when drawing gets clearly cheaper or
+dearer), or until the player picks a quality.
 
 ## Rules that keep the picture honest
 
@@ -114,5 +139,8 @@ visit, or until the player picks a quality.
   crane's mast and cables and other scenery stand behind it.
 - Side walls next to the lane only carry shallow modules: nothing sticks out
   into a gap further than the wall the courier collides with.
-- What glows can be hooked: hook strips end where the solid ends.
+- What glows can be hooked: hook strips end where the solid ends. Signs that
+  cannot be hooked have the same artwork, so they keep back: on the walls across
+  the street they are dimmer (boards at half, the others at about 70%), screens on
+  the towers are at half, and no board stands free on a roof across the street.
 - Holograms and the haze over the laser line give way to the courier.

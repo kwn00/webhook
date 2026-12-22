@@ -80,7 +80,10 @@ export class Props implements Layer {
 Order of calls after construction and after every context restore:
 `init` -> `setQuality` -> `resize` -> `setLevel` (when a level is loaded), then
 frames. `setLevel` always comes after `init`, and the shared atlas has just
-been emptied, so that is where sprites are (re)painted.
+been emptied, so that is where sprites are (re)painted. The layers of the 2D city
+(`CITY_2D` in `renderer.ts`) go through this only when they are about to be drawn
+and are disposed when the 3D city takes over, so `init` may follow `dispose` on
+the same object.
 
 `RenderCtx` is long-lived (`gl`, `st`, `caps`, `batch`, `programs`, `atlas`,
 `text`, `post`, `lights`, `view`, `sizes`, `stats`, `quality`, `theme`,

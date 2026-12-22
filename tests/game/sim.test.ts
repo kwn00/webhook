@@ -16,6 +16,7 @@ import {
   RESPAWN_TICKS,
   RING_BOOST_ADD,
   RING_BOOST_MULT,
+  SLICK_SLIDE_SPEED,
   STREET_Y,
   TICK_RATE,
 } from "@/game/constants";
@@ -258,7 +259,7 @@ describe("falls and respawns", () => {
     expect(s.grounded).toBe(true);
   });
 
-  it("standing on a roof at least 80 wide moves the respawn point there, keeping a runway; floating tops never do", () => {
+  it("standing on a roof at least 80 wide moves the respawn point there, keeping a runway, never back; floating tops never do", () => {
     const top = 900;
     const level = makeLevel({
       solids: [
@@ -279,10 +280,42 @@ describe("falls and respawns", () => {
       return s.safeX;
     };
     expect(landAt(880)).toBe(600 + 300 / 2); // narrow roof: the runway is half its width
-    expect(landAt(1450)).toBe(1100 + 400 - 160); // wide roof: 160 units of runway
     expect(landAt(1105)).toBe(1100 + 30);
-    expect(landAt(1740)).toBe(1100 + 30); // 79 wide: too narrow to respawn on
-    expect(landAt(2070)).toBe(1100 + 30); // a sign is never a respawn spot
+    expect(landAt(1450)).toBe(1100 + 400 - 160); // wide roof: 160 units of runway
+    expect(landAt(1105)).toBe(1100 + 400 - 160);
+    expect(landAt(700)).toBe(1100 + 400 - 160); // back on an earlier roof
+    expect(landAt(1740)).toBe(1100 + 400 - 160); // 79 wide: too narrow to respawn on
+    expect(landAt(2070)).toBe(1100 + 400 - 160); // a sign is never a respawn spot
+  });
+
+  it("flying over a roof moves the respawn point there without touching it, but not to a spot something stands on", () => {
+    const top = 1000;
+    const level = makeLevel({
+      solids: [
+        { x: -500, y: top, w: 800, h: 1200, kind: "building" },
+        { x: 600, y: top, w: 400, h: 1200, kind: "building" },
+        { x: 1200, y: top, w: 200, h: 1200, kind: "building" },
+        { x: 1600, y: top, w: 400, h: 1200, kind: "building" },
+        { x: 1800, y: top - 60, w: 80, h: 1260, kind: "tower" }, // on the runway spot (1840) of the roof before it
+      ],
+    });
+    const s = createSim(level);
+    launch(s, 400, 300, 2000, -300);
+    const seen: number[] = [];
+    while (s.x < 2100) {
+      step(level, s, null);
+      expect(s.grounded).toBe(false);
+      expect(s.safeX).toBeLessThanOrEqual(s.x);
+      if (s.safeX !== seen[seen.length - 1]) seen.push(s.safeX);
+    }
+    // Roof by roof, as each spot is passed; the tower's own spot comes instead of the blocked one.
+    expect(seen).toEqual([level.start.x, 1000 - 160, 1300, 1840]);
+    expect(s.safeY).toBe(top - 60 - PLAYER_RADIUS);
+
+    const { safeX, safeY } = s;
+    launch(s, 1300, 300, -500, 0); // swinging back does not undo it
+    stepN(level, s, 60);
+    expect([s.safeX, s.safeY]).toEqual([safeX, safeY]);
   });
 
   it("respawn returns to the last checkpoint once one has been passed", () => {
@@ -554,6 +587,80 @@ describe("collision", () => {
   });
 });
 
+describe("tops of floating structures", () => {
+  /** A billboard high over the street, right of the start roof. */
+  const board = { x: 1000, y: 500, w: 400, h: 60, kind: "billboard" } as const;
+  const onBoard = (vx: number): { level: Level; s: SimState } => {
+    const level = makeLevel({ solids: [{ x: -500, y: 1000, w: 800, h: 1200, kind: "building" }, board] });
+    const s = createSim(level, true);
+    launch(s, 1100, board.y - PLAYER_RADIUS, vx, 0);
+    return { level, s };
+  };
+
+  it("slide a resting player gently off the right end", () => {
+    const { level, s } = onBoard(0);
+    let top = 0;
+    let ticks = 0;
+    while (s.x - PLAYER_RADIUS < board.x + board.w) {
+      step(level, s, null);
+      top = Math.max(top, s.vx);
+      expect(ticks++).toBeLessThan(3 * TICK_RATE);
+    }
+    expect(top).toBeGreaterThan(SLICK_SLIDE_SPEED * 0.9);
+    expect(top).toBeLessThanOrEqual(SLICK_SLIDE_SPEED);
+    while (s.falls === 0) step(level, s, null);
+    expect(s.x).toBeLessThan(board.x + board.w + 300);
+  });
+
+  it("turn a player drifting backwards around", () => {
+    const { level, s } = onBoard(-150);
+    stepN(level, s, TICK_RATE);
+    expect(s.grounded && s.slick).toBe(true);
+    expect(s.vx).toBeGreaterThan(0);
+  });
+
+  it("do not speed up or slow down a fast landing", () => {
+    const { level, s } = onBoard(900);
+    const air = createSim(makeLevel());
+    launch(air, 1100, 0, 900, 0);
+    stepN(level, s, 30);
+    expect(s.grounded && s.slick).toBe(true);
+    // Only air drag, as in flight (which here also slows a falling player's vx a little more).
+    stepN(makeLevel(), air, 30);
+    expect(s.vx).toBeGreaterThan(air.vx - 1);
+    expect(s.vx).toBeLessThan(900);
+  });
+
+  it("never strand a one-button player: held or tapped, auto-aim gets on from every spot of real courses", () => {
+    let spots = 0;
+    for (const day of BOT_DAYS) {
+      const level = getLevel(day);
+      for (const b of level.solids) {
+        if (b.kind === "building" || b.kind === "tower" || b.x + b.w > level.finishX - 400) continue;
+        for (const f of [0.02, 0.35, 0.7]) {
+          const x = b.x + b.w * f;
+          const y = b.y - PLAYER_RADIUS;
+          const [ux, uy] = autoAimDirection(level, x, y);
+          if (previewHook(level, x, y, ux, uy)) continue;
+          spots++;
+          for (const hold of [20, 96, Infinity]) {
+            const s = createSim(level);
+            launch(s, x, y, 0, 0);
+            s.safeX = x - 1;
+            while (!s.hooked && s.tick < 12 * TICK_RATE) {
+              const phase = s.tick % (hold + 30);
+              step(level, s, s.tick === 0 || phase === 0 ? [ev(s.tick, INPUT_PRESS_AUTO)] : phase === hold ? [ev(s.tick, INPUT_RELEASE)] : null);
+            }
+            expect(s.hooked, `${day} ${b.kind} x=${Math.round(x)} hold ${hold}`).toBe(true);
+            expect(s.falls, `${day} ${b.kind} x=${Math.round(x)} hold ${hold}`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+    expect(spots).toBeGreaterThan(50);
+  });
+});
+
 describe("grapple", () => {
   it("hooking from a standstill yanks the player toward the anchor", () => {
     const level = makeLevel({ anchors: [{ x: 400, y: 600 }] });
@@ -589,6 +696,25 @@ describe("grapple", () => {
     step(level, s, [ev(s.tick, INPUT_RELEASE)]);
     expect(s.hooked).toBe(false);
     expect(s.held).toBe(false);
+  });
+
+  it("a rope pulling from above a thin structure holds the player under it and stops reeling in", () => {
+    const rail = { x: 100, y: 700, w: 1200, h: 22, kind: "crane" } as const;
+    const level = makeLevel({ solids: [{ x: -500, y: 1000, w: 500, h: 1200, kind: "building" }, rail] });
+    const s = createSim(level);
+    launch(s, 700, 780, 0, 0);
+    s.held = s.hooked = true;
+    s.hookKind = HOOK_ANCHOR;
+    s.hookX = 700;
+    s.hookY = 400;
+    s.ropeLen = 380;
+    for (let i = 0; i < 4 * TICK_RATE; i++) {
+      step(level, s, null);
+      expect(s.y).toBeGreaterThanOrEqual(rail.y + rail.h + PLAYER_RADIUS);
+    }
+    const reach = Math.sqrt((s.x - s.hookX) ** 2 + (s.y - s.hookY) ** 2);
+    expect(reach).toBeGreaterThan(rail.y + rail.h - s.hookY);
+    expect(reach - s.ropeLen).toBeLessThanOrEqual(1 + REEL_SPEED * DT);
   });
 
   describe("ledge zip", () => {
@@ -821,19 +947,33 @@ describe("input edge cases", () => {
     };
     const RESPAWN_TICK = 1 + RESPAWN_TICKS;
 
-    it("presses during the freeze are held but never fire; held auto-aim fires right after the respawn", () => {
+    it.each([
+      ["manual", ev(5, INPUT_PRESS, 0, -300)],
+      ["auto-aim", ev(5, INPUT_PRESS_AUTO)],
+      ["last-moment manual", ev(RESPAWN_TICK, INPUT_PRESS, -200, 50)],
+    ])("a %s press during the freeze throws an auto-aimed rope right after the respawn", (_name, press) => {
       // An anchor straight above the frozen player that a live press would catch.
       const level = makeLevel({ anchors: [anchorA, { x: 3000, y: 1200 }] });
-      const manual = fallingSim(level);
-      expect(fxLog(level, manual, 80, { 5: [ev(5, INPUT_PRESS, 0, -300)] })).toEqual(["1:fall", `${RESPAWN_TICK}:respawn`]);
-      expect([manual.held, manual.autoAim, manual.hooked]).toEqual([true, false, false]);
+      const s = fallingSim(level);
+      expect(fxLog(level, s, RESPAWN_TICK + 1, { [press.tick]: [press] })).toEqual(["1:fall", `${RESPAWN_TICK}:respawn`]);
+      expect(fxLog(level, s, 1)).toEqual([`${RESPAWN_TICK + 1}:fire`, `${RESPAWN_TICK + 1}:attach`]);
+      expect([s.hookX, s.hookY]).toEqual([anchorA.x, anchorA.y]);
+      expect(speedOf(s)).toBeGreaterThan(GROUND_YANK * 0.9);
+    });
 
-      const auto = fallingSim(level);
-      const log = fxLog(level, auto, RESPAWN_TICK + 1, { 5: [ev(5, INPUT_PRESS_AUTO)] });
+    it("a press let go before the freeze ends fires nothing", () => {
+      const level = makeLevel({ anchors: [anchorA] });
+      const s = fallingSim(level);
+      const log = fxLog(level, s, 80, { 5: [ev(5, INPUT_PRESS, 100, -300)], 20: [ev(20, INPUT_RELEASE)] });
       expect(log).toEqual(["1:fall", `${RESPAWN_TICK}:respawn`]);
-      expect(fxLog(level, auto, 1)).toEqual([`${RESPAWN_TICK + 1}:fire`, `${RESPAWN_TICK + 1}:attach`]);
-      expect([auto.hookX, auto.hookY]).toEqual([anchorA.x, anchorA.y]);
-      expect(speedOf(auto)).toBeGreaterThan(GROUND_YANK * 0.9);
+    });
+
+    it("a manual press held from before the fall stays a spent shot", () => {
+      const level = makeLevel({ anchors: [anchorA] });
+      const s = fallingSim(level);
+      const log = fxLog(level, s, 80, { 0: [ev(0, INPUT_PRESS, 300, 0)] });
+      expect(log).toEqual(["0:fire", "0:miss", "1:fall", `${RESPAWN_TICK}:respawn`]);
+      expect([s.held, s.autoAim, s.hooked]).toEqual([true, false, false]);
     });
 
     it("auto-aim held through a fall re-fires on the first tick after the respawn, even after a miss", () => {

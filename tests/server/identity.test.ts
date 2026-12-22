@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Rng } from "@/game/rng";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -67,6 +68,37 @@ describe("sanitizeName / isValidName", () => {
     expect(sanitizeName(once)).toBe(once);
   });
 
+  it("strips everything that renders as nothing", async () => {
+    const { sanitizeName } = await load();
+    for (const c of ["\u034f", "\ufe0f", "\ufe0e", "\u{e0100}", "\u{e0041}", "\u180b", "\u17b4", "\u115f", "\u2065"]) {
+      expect(sanitizeName(`네${c}온${c}`), c.codePointAt(0)!.toString(16)).toBe("네온");
+    }
+  });
+
+  it("keeps the emoji selector only where it changes the picture", async () => {
+    const { sanitizeName } = await load();
+    expect(sanitizeName("\u2764\ufe0f\ufe0fneon")).toBe("\u2764\ufe0fneon");
+    expect(sanitizeName("\u2764\u200b\ufe0fneon")).toBe("\u2764\ufe0fneon");
+    expect(sanitizeName("\u{1f525}\ufe0fneon")).toBe("\u{1f525}neon");
+    expect(sanitizeName("neon1\ufe0f")).toBe("neon1");
+    expect(sanitizeName("neon1\ufe0f\u20e3")).toBe("neon1\ufe0f\u20e3");
+    // Cut in the middle of the keycap.
+    expect(sanitizeName(`${"n".repeat(14)}1\ufe0f\u20e3`)).toBe(`${"n".repeat(14)}1`);
+  });
+
+  it("is idempotent on random junk", async () => {
+    const { sanitizeName, isValidName } = await load();
+    const pool = "\u2764|1|#|\ufe0f|\u20e3|\u200b|\u034f|\u{e0100}|\u{1f525}|\u{1f3fd}|a|가|\u1100|\u1161|\u11a8| |\u3000|\u0301|\u0338|=|\ufe0e|\u2800|\ud83d|\u3164".split("|");
+    const rng = new Rng(20261222);
+    for (let i = 0; i < 20_000; i++) {
+      let raw = "";
+      for (let n = rng.int(1, 22); n > 0; n--) raw += rng.int(0, 9) ? rng.pick(pool) : String.fromCodePoint(rng.int(0, 0x10ffff));
+      const once = sanitizeName(raw);
+      expect(sanitizeName(once), JSON.stringify(raw)).toBe(once);
+      expect(isValidName(once)).toBe(isValidName(raw));
+    }
+  });
+
   it("rejects names that render blank", async () => {
     const { isValidName } = await load();
     expect(isValidName("\ufe0f\ufe0f")).toBe(false);
@@ -124,6 +156,16 @@ describe("getIdentity / setPlayerName", () => {
       },
     });
     const { getIdentity } = await load();
+    expect(getIdentity()).toEqual(getIdentity());
+  });
+
+  it("keeps working when only reading and writing throw", async () => {
+    const fail = () => {
+      throw new Error("NS_ERROR_FILE_CORRUPTED");
+    };
+    vi.stubGlobal("window", { localStorage: { getItem: fail, setItem: fail } });
+    const { getIdentity } = await load();
+    expect(getIdentity().playerId).toMatch(UUID_RE);
     expect(getIdentity()).toEqual(getIdentity());
   });
 

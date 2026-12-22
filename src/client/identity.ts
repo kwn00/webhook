@@ -19,10 +19,13 @@ const STORAGE_KEY = "webhook:identity";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
-// Control, format (zero-width, bidi overrides, BOM, soft hyphen, tags), lone
-// surrogates, plus the Hangul fillers and braille blank commonly used for
-// "invisible" names.
-const STRIP_RE = /[\p{Cc}\p{Cf}\p{Cs}\u115F\u1160\u3164\uFFA0\u2800]/gu;
+// Control, format and lone surrogates, everything a renderer is told to show as
+// nothing (zero-width, bidi, tags, Hangul fillers, variation selectors, ...)
+// and the braille blank. U+FE0F has its own rule below.
+const STRIP_RE = /(?!\uFE0F)[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// The emoji selector only stays where it changes the picture: right after a
+// character that also has a text form, or inside a keycap (digit, U+FE0F, U+20E3).
+const LONE_SELECTOR_RE = /(?<![^\P{Emoji}\p{Emoji_Presentation}#*0-9])(?<![#*0-9](?=\uFE0F\u20E3))\uFE0F/gu;
 const SPACE_RE = /[\s\p{Z}]+/gu;
 /** Keeps at most 3 stacked combining marks (real scripts need fewer; "Zalgo" uses dozens). */
 const MARK_STACK_RE = /(\p{M}{3})\p{M}+/gu;
@@ -40,13 +43,15 @@ export function sanitizeName(raw: string): string {
   if (typeof raw !== "string") return "";
   const cleaned = raw
     .replace(STRIP_RE, "")
+    .replace(LONE_SELECTOR_RE, "")
     .normalize("NFC")
     .replace(SPACE_RE, " ")
     .replace(MARK_STACK_RE, "$1")
     .replace(LEADING_RE, "")
     .trimEnd();
   const chars = Array.from(cleaned);
-  return chars.length > NAME_MAX ? chars.slice(0, NAME_MAX).join("").trimEnd() : cleaned;
+  // The cut can fall inside a keycap, which leaves a selector with nothing to select.
+  return chars.length > NAME_MAX ? chars.slice(0, NAME_MAX).join("").replace(LONE_SELECTOR_RE, "").trimEnd() : cleaned;
 }
 
 /**
@@ -98,9 +103,10 @@ function storage(): Storage | null {
 }
 
 function load(): Identity | null {
-  const raw = storage()?.getItem(STORAGE_KEY);
-  if (!raw) return null;
   try {
+    // Reading throws as well when the browser's storage file is damaged.
+    const raw = storage()?.getItem(STORAGE_KEY);
+    if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Identity>;
     if (typeof v.playerId !== "string" || !isValidPlayerId(v.playerId)) return null;
     if (typeof v.token !== "string" || !isValidToken(v.token)) return null;

@@ -3,6 +3,7 @@
  * so every client and the server validator build the exact same course.
  */
 import { BUILDING_BOTTOM, COURSE_LENGTH, PLAYER_RADIUS, STREET_Y } from "./constants";
+import { dayNumber } from "./day";
 import { type Anchor, type Level, type Palette, type Ring, type Solid, type SolidKind, type Weather, indexLevel, lowerBoundX } from "./level";
 import { Rng, hashString } from "./rng";
 import { HOOK_SOLID, autoAimDirection, previewHook } from "./sim";
@@ -93,6 +94,9 @@ const NAME_B = [
 
 const ROOF_MIN = 780; // highest regular roof (smaller y = higher)
 const ROOF_MAX = 1250; // lowest regular roof
+const RING_MAX_Y = STREET_Y - 160; // rings hang no lower
+/** The last pattern starts within this distance of COURSE_LENGTH. */
+const FINALE_ROOM = 1900;
 /** The tutorial stretch (gentle rooftops, one clear drone per gap) runs from the start roof to here. */
 export const INTRO_END = 2000;
 
@@ -128,7 +132,7 @@ function addAnchor(ctx: Ctx, x: number, y: number): void {
 }
 
 function addRing(ctx: Ctx, x: number, y: number): void {
-  if (y > STREET_Y - 160) return;
+  if (y > RING_MAX_Y) return;
   ctx.rings.push({ x: r(x), y: r(y) });
 }
 
@@ -273,10 +277,11 @@ function patCrane(ctx: Ctx, d: number): void {
   ctx.roof = roof;
 }
 
-/** A descending chain of drones with a ring lane: the fast line. */
+/** A descending chain of drones with a ring lane: the fast line, over a long drop with no roof (early on: one low one). */
 function patSpeedLane(ctx: Ctx, d: number): void {
   const { rng } = ctx;
-  const k = rng.int(3, 4);
+  const rescue = d < 0.4;
+  const k = rescue ? 3 : rng.int(3, 4);
   const spacing = rng.range(320, 390);
   const start = ctx.x;
   const top = nextRoof(ctx, 100);
@@ -289,6 +294,10 @@ function patSpeedLane(ctx: Ctx, d: number): void {
     ay += rng.range(15, 45 + d * 20);
   }
   const gap = spacing * (k + 0.3);
+  if (rescue) {
+    const lw = rng.range(180, 280);
+    addBuilding(ctx, start + (gap - lw) / 2, lw, Math.max(base + 180, 1270));
+  }
   const w = rng.range(240, 400);
   addBuilding(ctx, start + gap, w, top);
   ctx.x = start + gap + w;
@@ -313,20 +322,41 @@ function patIntro(ctx: Ctx): void {
   }
 }
 
-type Pattern = (ctx: Ctx, d: number) => void;
+interface Pattern {
+  name: string;
+  place: (ctx: Ctx, d: number) => void;
+  /** Not before this share of the course. */
+  from: number;
+  weight: (d: number) => number;
+  /** Climbs and long drops need speed: never right after a standstill (start roof or checkpoint). */
+  needsSpeed?: boolean;
+  /** Fit to be the last thing before the finish. */
+  finale?: boolean;
+}
 
-const PATTERNS: Pattern[] = [patRooftops, patDroneGap, patBillboardAlley, patTowerClimb, patMonorail, patCrane, patSpeedLane];
+const PATTERNS: Pattern[] = [
+  // The breather: thins out towards the finish.
+  { name: "rooftops", place: patRooftops, from: 0, weight: (d) => (d > 0.8 ? 0.4 : 2.2 - d * 1.4) },
+  { name: "drones", place: patDroneGap, from: 0, weight: (d) => 1 + d * 0.8 },
+  { name: "billboards", place: patBillboardAlley, from: 0, weight: (d) => 1 + d * 0.4 },
+  { name: "tower", place: patTowerClimb, from: 0.12, weight: (d) => 0.6 + d * 0.6, needsSpeed: true, finale: true },
+  { name: "monorail", place: patMonorail, from: 0.2, weight: (d) => 0.7 + d * 0.3 },
+  { name: "crane", place: patCrane, from: 0.35, weight: (d) => 0.5 + d * 0.5, needsSpeed: true, finale: true },
+  { name: "speedlane", place: patSpeedLane, from: 0.2, weight: () => 0.6, needsSpeed: true, finale: true },
+];
 
-function patternWeights(d: number): number[] {
-  return [
-    2.2 - d * 1.4, // rooftops
-    1.0 + d * 0.8, // drone gap
-    1.0 + d * 0.4, // billboard alley
-    d < 0.12 ? 0 : 0.6 + d * 0.6, // tower climb
-    d < 0.2 ? 0 : 0.7 + d * 0.3, // monorail
-    d < 0.35 ? 0 : 0.5 + d * 0.5, // crane
-    0.6, // speed lane
-  ];
+/** In the second half, a pattern the course has not shown yet is this much more likely. */
+const OVERDUE = 4;
+
+/** Draw the next pattern. `placed` holds the names so far: never the same one three times in a row. */
+function drawPattern(rng: Rng, d: number, placed: readonly string[], calm: boolean, finale: boolean): Pattern {
+  const last = placed[placed.length - 1];
+  const twice = last === placed[placed.length - 2] ? last : null;
+  const weights = PATTERNS.map((p) => {
+    if (d < p.from || p.name === twice || (calm && p.needsSpeed) || (finale && !p.finale)) return 0;
+    return p.weight(d) * (d > 0.5 && !placed.includes(p.name) ? OVERDUE : 1);
+  });
+  return rng.weighted(PATTERNS, weights);
 }
 
 // ------------------------------------------------------------ set pieces
@@ -439,9 +469,12 @@ function roofNear(solids: Solid[], x0: number, x1: number): number {
   return isFinite(best) ? clamp(best, ROOF_MIN, ROOF_MAX) : 1000;
 }
 
+function floating(s: Solid): boolean {
+  return s.kind !== "building" && s.kind !== "tower";
+}
+
 /** Drop floating structures that overlap an earlier one (looks broken, rare). */
 function overlapPass(ctx: Ctx): void {
-  const floating = (s: Solid) => s.kind !== "building" && s.kind !== "tower";
   const kept: Solid[] = [];
   const out: Solid[] = [];
   for (const s of ctx.solids) {
@@ -537,6 +570,8 @@ const CHAIN_SPOTS: [number, number][] = [
 ];
 /** A rescue drone may end up (after nudges) at most this much higher than what it rescues. */
 const CHAIN_MAX_RISE = 80;
+/** Standing spots checked on every roof are this far apart. */
+const STAND_STEP = 36;
 /** Where `chainPass` tries a drone for a roof spot with nothing ahead (relative to the roof top). */
 const STAND_SPOTS: [number, number][] = [
   [260, -340],
@@ -558,7 +593,7 @@ function leadsOn(level: Level, x: number, y: number): boolean {
 
 /**
  * One-button players must never be stranded. Standing still anywhere on a roof
- * (a respawn spot is the last roof stood on, so a roof with nothing in reach
+ * (falls lead back to the last roof passed, so a roof with nothing in reach
  * would trap even manual aimers), and hanging dead under any drone or floating
  * structure, auto-aim (the same code the sim runs) has to find a hook ahead.
  * Where it cannot, add a drone ahead and check again.
@@ -566,10 +601,9 @@ function leadsOn(level: Level, x: number, y: number): boolean {
 function chainPass(ctx: Ctx, level: Level, startX: number, finishX: number): void {
   for (const s of ctx.solids) {
     if (s.kind !== "building" && s.kind !== "tower") continue;
-    for (const fx of [30, s.w * 0.5, s.w - 30]) {
-      const x = r(s.x + fx);
+    for (let x = s.x - 6; x < s.x + s.w + PLAYER_RADIUS; x += STAND_STEP) {
       const y = s.y - PLAYER_RADIUS;
-      if (x < startX || x >= finishX - 300 || pointBlocked(ctx.solids, x, y, PLAYER_RADIUS - 1)) continue;
+      if (x < startX || x >= finishX || pointBlocked(ctx.solids, x, y, PLAYER_RADIUS - 1)) continue;
       if (leadsOn(level, x, y)) continue;
       for (const [ox, oy] of STAND_SPOTS) {
         const p = placeAnchor(ctx, x + ox, s.y + oy);
@@ -605,9 +639,87 @@ function chainPass(ctx: Ctx, level: Level, startX: number, finishX: number): voi
   }
 }
 
-/** Drop rings stuck inside geometry. */
-function cleanupPass(ctx: Ctx): void {
-  ctx.rings = ctx.rings.filter((g) => !pointBlocked(ctx.solids, g.x, g.y, 40));
+/** Rings keep this box distance from every solid. */
+const RING_CLEARANCE = 40;
+/** No stretch of the course should be longer than this without a ring. */
+const RING_GAP = 4500;
+/** Such a ring hangs this far below a hook, where the swing bottoms out. */
+const RING_DROP = 280;
+
+/**
+ * Drop rings stuck inside geometry, then break up every long stretch without
+ * one: a ring goes under the drone or floating structure nearest to its middle
+ * that has room for it.
+ */
+function ringPass(ctx: Ctx, startX: number, finishX: number): void {
+  const rings = ctx.rings.filter((g) => !pointBlocked(ctx.solids, g.x, g.y, RING_CLEARANCE)).sort((a, b) => a.x - b.x || a.y - b.y);
+  const hooks = [...ctx.anchors, ...ctx.solids.filter(floating).map((s) => ({ x: r(s.x + s.w * 0.5), y: s.y + s.h }))];
+  for (let i = 0; i <= rings.length; ) {
+    const x0 = i > 0 ? rings[i - 1].x : startX;
+    const x1 = i < rings.length ? rings[i].x : finishX;
+    let best: Ring | null = null;
+    if (x1 - x0 > RING_GAP) {
+      const mid = (x0 + x1) / 2;
+      let off = (x1 - x0) * 0.3;
+      for (const h of hooks) {
+        const y = h.y + RING_DROP;
+        if (Math.abs(h.x - mid) >= off || y > RING_MAX_Y || pointBlocked(ctx.solids, h.x, y, RING_CLEARANCE)) continue;
+        off = Math.abs(h.x - mid);
+        best = { x: h.x, y };
+      }
+    }
+    if (best) rings.splice(i, 0, best);
+    else i++;
+  }
+  ctx.rings = rings;
+}
+
+// ------------------------------------------------------------ daily look
+//
+// Dealt from decks, so that a city never looks like the one of the day before.
+// Each deck is seeded by its own number: a day needs no other day's course.
+
+/** `cards` in random order. */
+function shuffled<T>(cards: readonly T[], rng: Rng): T[] {
+  const out = cards.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function deck<T>(cards: readonly T[], label: string, index: number): T[] {
+  return shuffled(cards, new Rng(hashString(`${label}:${index}`)));
+}
+
+/** Day `n`'s card from decks of different cards: all of them come up before one returns, and never two days running. */
+function dealt<T>(cards: readonly T[], label: string, n: number): T {
+  const index = Math.floor(n / cards.length);
+  const order = deck(cards, label, index);
+  // Leaves the last card alone, which is all the next deck looks at.
+  if (order[0] === deck(cards, label, index - 1)[cards.length - 1]) [order[0], order[1]] = [order[1], order[0]];
+  return order[n - index * cards.length];
+}
+
+/** Twenty days of weather. */
+const WEATHER: readonly Weather[] = [
+  ...Array<Weather>(7).fill("clear"),
+  ...Array<Weather>(8).fill("rain"),
+  ...Array<Weather>(3).fill("fog"),
+  ...Array<Weather>(2).fill("snow"),
+];
+
+/** Day `n`'s weather: never the same three days in a row. */
+function weatherOf(n: number): Weather {
+  const index = Math.floor(n / WEATHER.length);
+  const rng = new Rng(hashString(`weather:${index}`));
+  const last = WEATHER.length - 1;
+  let order: Weather[];
+  // Different days at both ends of every deck keep the seam between two decks safe as well.
+  do order = shuffled(WEATHER, rng);
+  while (order[0] === order[1] || order[last] === order[last - 1] || order.some((w, i) => i > 1 && w === order[i - 1] && w === order[i - 2]));
+  return order[n - index * WEATHER.length];
 }
 
 // ------------------------------------------------------------ entry point
@@ -616,16 +728,25 @@ export function seedForDay(day: string): number {
   return hashString(`webhook:${day}`);
 }
 
-export function generateLevel(day: string): Level {
+/** Where a pattern was placed (tests and tuning tools). */
+export interface CourseSection {
+  name: string;
+  x0: number;
+  x1: number;
+}
+
+/** `sections`, when given, receives the course's patterns in order. */
+export function generateLevel(day: string, sections: CourseSection[] = []): Level {
   const seed = seedForDay(day);
   const root = new Rng(seed);
   const look = root.fork("look");
   const geo = root.fork("geo");
 
-  const palette = look.pick(PALETTES);
-  const weather = look.weighted<Weather>(["clear", "rain", "fog", "snow"], [0.35, 0.4, 0.15, 0.1]);
+  const n = dayNumber(day) - 1;
+  const palette = dealt(PALETTES, "palette", n);
+  const weather = weatherOf(n);
   const num = look.int(1, 99);
-  const name = `${look.pick(NAME_A)} ${look.pick(NAME_B)} ${num < 10 ? "0" + num : num}`;
+  const name = `${dealt(NAME_A, "name", n)} ${look.pick(NAME_B)} ${num < 10 ? "0" + num : num}`;
 
   const ctx: Ctx = { rng: geo, solids: [], anchors: [], rings: [], x: 0, roof: 1000 };
 
@@ -640,25 +761,25 @@ export function generateLevel(day: string): Level {
   const cpTargets = [COURSE_LENGTH * 0.25, COURSE_LENGTH * 0.5, COURSE_LENGTH * 0.75];
   const checkpoints = [];
   let nextCp = 0;
-  let calm = 1; // patterns since a standstill point (start / checkpoint)
-  while (ctx.x < COURSE_LENGTH - 700) {
+  let calm = true; // nothing placed yet since a standstill point (start / checkpoint)
+  let finale = false;
+  const placed: string[] = [];
+  while (!finale) {
     if (nextCp < cpTargets.length && ctx.x >= cpTargets[nextCp] - 700) {
       const cp = placeCheckpointRoof(ctx);
       checkpoints.push({ x: cp.gateX, spawnX: cp.spawnX, spawnY: cp.spawnY });
       nextCp++;
-      calm = 1;
+      calm = true;
       continue;
     }
+    finale = ctx.x >= COURSE_LENGTH - FINALE_ROOM;
     const d = clamp(ctx.x / COURSE_LENGTH, 0, 1);
-    const weights = patternWeights(d);
-    if (calm > 0) {
-      // Right after a standstill: no climbs, let the player build speed.
-      weights[3] = 0;
-      weights[5] = 0;
-      calm--;
-    }
-    const pat = geo.weighted(PATTERNS, weights);
-    pat(ctx, d);
+    const p = drawPattern(geo, d, placed, calm, finale);
+    const x0 = ctx.x;
+    p.place(ctx, d);
+    placed.push(p.name);
+    sections.push({ name: p.name, x0, x1: ctx.x });
+    calm = false;
   }
 
   // Finish roof: a long landing deck with the gate on it.
@@ -668,15 +789,15 @@ export function generateLevel(day: string): Level {
   const fx = ctx.x + fGap;
   addBuilding(ctx, fx, 1400, fTop);
   const finishX = r(fx + 260);
-  ctx.x = fx + 1400;
+  // Behind the gate: whoever stops just short of the finish still has a hook ahead.
+  addAnchor(ctx, finishX + 140, fTop - geo.range(300, 360));
 
   overlapPass(ctx);
   ctx.solids.sort((a, b) => a.x - b.x || a.y - b.y);
   anchorPass(ctx);
   coveragePass(ctx, 300, finishX);
   towerPass(ctx);
-  cleanupPass(ctx);
-  ctx.rings.sort((a, b) => a.x - b.x || a.y - b.y);
+  ringPass(ctx, start.x, finishX);
 
   const level: Level = {
     day,

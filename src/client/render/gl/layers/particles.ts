@@ -560,7 +560,7 @@ export class Particles implements Layer, ParticleSink {
 
     // The celebration belongs to a finished run: a restart cancels what is still queued.
     if (this.shells > 0 || this.confettiUntil > 0) {
-      if (f.frame.phase !== "finished" && t - this.finishAt > 0.3) {
+      if (!p.finished && t - this.finishAt > 0.3) {
         this.shells = 0;
         this.confettiUntil = -1;
       }

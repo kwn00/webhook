@@ -1,10 +1,14 @@
-/** Browser persistence: settings and per-day local personal bests. SSR-safe. */
+/** Browser persistence: settings, per-day local personal bests, what the device can draw, UI markers. SSR-safe. */
+import { SIM_VERSION } from "@/game/constants";
+import type { Detail } from "./render/governor";
 import { DEFAULT_SETTINGS, type Quality, type Settings } from "./types";
 
 const PREFIX = "webhook:";
 const SETTINGS_KEY = `${PREFIX}settings`;
+const DETAIL_KEY = `${PREFIX}detail`;
 const PB_PREFIX = `${PREFIX}pb:`;
-const PB_KEEP = 40;
+/** Local bests kept (a few KB each). */
+const PB_KEEP = 120;
 
 function store(): Storage | null {
   try {
@@ -14,40 +18,51 @@ function store(): Storage | null {
   }
 }
 
-function readJson(key: string): unknown {
-  const s = store();
-  if (!s) return null;
+/**
+ * What could not be written (storage blocked, or full for good): it lives as long as the page. Read before the
+ * storage, which may still hold an older value under the same key.
+ */
+const unsaved = new Map<string, string>();
+
+function read(key: string): string | null {
   try {
-    const raw = s.getItem(key);
-    return raw ? JSON.parse(raw) : null;
+    return unsaved.get(key) ?? store()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readJson(key: string): unknown {
+  try {
+    return JSON.parse(read(key) ?? "null");
   } catch {
     return null;
   }
 }
 
 /**
- * Best-effort write. When the quota is exhausted, the oldest local bests (never `key` itself)
- * are dropped one at a time until the value fits, so a new PB or a settings change is not lost
- * to stale data.
+ * Write, or keep for this page only. When the quota is exhausted, the local bests saved longest ago
+ * (never `key` itself) are dropped one at a time until the value fits, so a new PB or a settings change
+ * is not lost to stale data.
  */
-function writeJson(key: string, value: unknown): void {
+function write(key: string, raw: string): void {
+  if (typeof window === "undefined") return;
   const s = store();
-  if (!s) return;
-  let raw: string;
-  try {
-    raw = JSON.stringify(value);
-  } catch {
-    return;
-  }
-  for (;;) {
+  while (s) {
     try {
       s.setItem(key, raw);
+      unsaved.delete(key);
       return;
     } catch (err) {
       // Quota exceeded: make room if we can. Anything else (storage disabled...) is final.
-      if (!isQuotaError(err) || !dropOldestPb(s, key)) return;
+      if (!isQuotaError(err) || !dropPbs(s, key, 1)) break;
     }
   }
+  unsaved.set(key, raw);
+}
+
+function writeJson(key: string, value: unknown): void {
+  write(key, JSON.stringify(value));
 }
 
 function isQuotaError(err: unknown): boolean {
@@ -56,24 +71,32 @@ function isQuotaError(err: unknown): boolean {
   return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22;
 }
 
-/** Local-best keys, oldest day first (YYYY-MM-DD sorts chronologically). */
 function pbKeys(s: Storage): string[] {
   const keys: string[] = [];
   for (let i = 0; i < s.length; i++) {
     const k = s.key(i);
     if (k?.startsWith(PB_PREFIX)) keys.push(k);
   }
-  return keys.sort();
+  return keys;
 }
 
-/** Evict the oldest local best, but never `keep` or (when `keep` is a PB) a more recent day. */
-function dropOldestPb(s: Storage, keep: string): boolean {
+/** When a stored local best was saved; 0 when it is no longer valid. */
+function savedAt(key: string): number {
+  const v = readJson(key) as Partial<StoredBest> | null;
+  if (v?.version !== SIM_VERSION) return 0;
+  // Entries from before the time was stored: most were set on the day itself.
+  return v.savedAt ?? Date.parse(key.slice(PB_PREFIX.length));
+}
+
+/** Forget the `count` local bests that matter least, but never `keep`. False when there was none to forget. */
+function dropPbs(s: Storage, keep: string, count: number): boolean {
   try {
-    const keepIsPb = keep.startsWith(PB_PREFIX);
-    const victim = pbKeys(s).find((k) => k !== keep && (!keepIsPb || k < keep));
-    if (!victim) return false;
-    s.removeItem(victim);
-    return true;
+    const victims = pbKeys(s)
+      .filter((k) => k !== keep)
+      .map((k) => ({ k, at: savedAt(k) }))
+      .sort((a, b) => a.at - b.at);
+    for (const v of victims.slice(0, count)) s.removeItem(v.k);
+    return victims.length > 0;
   } catch {
     return false;
   }
@@ -97,9 +120,15 @@ function guessQuality(): Quality {
   return (memory !== undefined ? memory <= 4 : cores !== undefined && cores < 4) ? "low" : DEFAULT_SETTINGS.quality;
 }
 
+/** No screen shake for people who asked their system for less motion. */
+function guessShake(): boolean {
+  if (typeof matchMedia === "undefined") return DEFAULT_SETTINGS.screenShake;
+  return !matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function loadSettings(): Settings {
   const raw = readJson(SETTINGS_KEY);
-  const base: Settings = { ...DEFAULT_SETTINGS, lang: guessLang(), quality: guessQuality() };
+  const base: Settings = { ...DEFAULT_SETTINGS, lang: guessLang(), quality: guessQuality(), screenShake: guessShake() };
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Partial<Record<keyof Settings, unknown>>;
   const num = (v: unknown, lo: number, hi: number, d: number) =>
@@ -133,6 +162,11 @@ export interface LocalBest {
   version: number;
 }
 
+interface StoredBest extends LocalBest {
+  /** When it was saved (ms since 1970). */
+  savedAt: number;
+}
+
 function isLocalBest(v: unknown): v is LocalBest {
   if (!v || typeof v !== "object") return false;
   const b = v as LocalBest;
@@ -146,25 +180,59 @@ function isLocalBest(v: unknown): v is LocalBest {
   );
 }
 
+/** The player's best on `day`, or null: a run made under other physics can be neither raced nor beaten. */
 export function getLocalBest(day: string): LocalBest | null {
   const v = readJson(PB_PREFIX + day);
-  return isLocalBest(v) ? v : null;
+  if (!isLocalBest(v) || v.version !== SIM_VERSION) return null;
+  return { timeMs: v.timeMs, inputs: v.inputs, splits: v.splits, version: v.version };
 }
 
 export function saveLocalBest(day: string, best: LocalBest): void {
-  writeJson(PB_PREFIX + day, best);
-  prunePbs();
-}
-
-/** Keep only the most recent PB_KEEP days of local bests. */
-function prunePbs(): void {
+  const key = PB_PREFIX + day;
+  writeJson(key, { ...best, savedAt: Date.now() } satisfies StoredBest);
   const s = store();
   if (!s) return;
   try {
-    const keys = pbKeys(s);
-    if (keys.length <= PB_KEEP) return;
-    for (const k of keys.slice(0, keys.length - PB_KEEP)) s.removeItem(k);
+    const extra = pbKeys(s).length - PB_KEEP;
+    if (extra > 0) dropPbs(s, key, extra);
   } catch {
-    // ignore
+    // Storage disabled: there is nothing to prune.
   }
+}
+
+/** Bump when drawing gets clearly cheaper or dearer: what a device was found too slow for then says nothing any more. */
+const RENDER_COST = "3d-1";
+/** A device is measured afresh after this long (drivers, browsers and batteries change). */
+const DETAIL_DAYS = 14;
+const DETAILS: readonly Detail[] = ["high", "low", "flat", "canvas"];
+
+/** The detail this device ended up with on an earlier visit, or null when nothing (still) valid is known. */
+export function loadDetail(): Detail | null {
+  const v = readJson(DETAIL_KEY) as { detail?: unknown; savedAt?: unknown; cost?: unknown } | null;
+  if (!v || v.cost !== RENDER_COST || typeof v.savedAt !== "number") return null;
+  const age = Date.now() - v.savedAt;
+  if (!(age >= 0 && age < DETAIL_DAYS * 86_400_000)) return null;
+  return DETAILS.find((d) => d === v.detail) ?? null;
+}
+
+export function saveDetail(detail: Detail): void {
+  writeJson(DETAIL_KEY, { detail, savedAt: Date.now(), cost: RENDER_COST });
+}
+
+export function clearDetail(): void {
+  unsaved.delete(DETAIL_KEY);
+  try {
+    store()?.removeItem(DETAIL_KEY);
+  } catch {
+    // Storage disabled: there was nothing in it.
+  }
+}
+
+/** A small UI marker (a dismissed notice, "coached", ...); null when never saved. `name` shares its namespace with the keys above. */
+export function loadFlag(name: string): string | null {
+  return read(PREFIX + name);
+}
+
+export function saveFlag(name: string, value: string): void {
+  write(PREFIX + name, value);
 }

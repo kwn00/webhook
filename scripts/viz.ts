@@ -5,14 +5,14 @@
  *
  * `stuck` centers the view on the furthest point the bot reached (useful for DNFs).
  * Magenta = trajectory, white = rope every 30 ticks, green dots = auto-aim presses,
- * orange dots = releases, faint cyan circles = drone hook range.
+ * orange dots = releases, faint cyan circles = drone hook range, amber text = generator patterns.
  */
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { HOOK_RANGE, STREET_Y } from "../src/game/constants";
-import { generateLevel } from "../src/game/generator";
+import { type CourseSection, generateLevel } from "../src/game/generator";
 import { planBot, playBot } from "../src/game/bot";
 import { simulateRun } from "../src/game/replay";
 import { INPUT_PRESS_AUTO, INPUT_RELEASE } from "../src/game/sim";
@@ -23,7 +23,8 @@ const out = process.argv[4] ?? "viz.png";
 const W = Number(process.argv[5] ?? 2400);
 const mode = process.argv[6] ?? "plan";
 
-const lv = generateLevel(day);
+const sections: CourseSection[] = [];
+const lv = generateLevel(day, sections);
 const r = mode === "simple" ? playBot(lv) : planBot(lv);
 const { trajectory } = simulateRun(lv, r.events, { trajectory: true, maxTicks: r.ticks });
 
@@ -39,6 +40,7 @@ let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${y1 - y
 svg += `<line x1="${x0}" y1="${STREET_Y}" x2="${x1}" y2="${STREET_Y}" stroke="red" stroke-width="3"/>`;
 for (let gx = Math.ceil(x0 / 500) * 500; gx < x1; gx += 500)
   svg += `<text x="${gx + 4}" y="${y0 + 24}" fill="#888" font-size="20">${gx}</text><line x1="${gx}" y1="${y0}" x2="${gx}" y2="${y0 + 30}" stroke="#888"/>`;
+for (const s of sections) svg += `<text x="${s.x0 + 4}" y="${y0 + 56}" fill="#fc6" font-size="22">${s.name}</text>`;
 for (const s of lv.solids)
   svg += `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${s.kind === "building" ? "#334" : s.kind === "tower" ? "#446" : "#a63"}" stroke="#88f"/>`;
 for (const a of lv.anchors)

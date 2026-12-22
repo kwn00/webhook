@@ -1,10 +1,12 @@
 /**
  * Raw device input -> semantic game actions.
- * Mouse: hold left button = grapple toward the cursor, right button = auto-aim.
+ * Mouse: hold left button = grapple toward the cursor, right button = auto-aim (the last one pressed counts).
  * Touch: hold = grapple toward the finger (or auto-aim when the setting is on).
  * Keyboard: Space/J/K hold = auto-aim, R restart, Q/Backspace respawn, Esc/P pause.
- * Gamepad: A/RT hold (right stick aims, centered = auto), B respawn, Y restart, Start pause.
+ * Gamepad: A/RT hold (right stick aims, centered = auto), B respawn, Y restart, Start pause;
+ *   while disabled the same buttons work the menus. Of several pads the one last picked up counts.
  */
+import type { MenuAction } from "./types";
 
 export type Device = "mouse" | "touch" | "keyboard" | "gamepad";
 
@@ -19,24 +21,31 @@ export interface InputHandlers {
   restart(): void;
   respawn(): void;
   pause(): void;
+  /** Gamepad button pressed while `enabled` is false: A / RT, B, Y, Start. */
+  menu(action: MenuAction): void;
   /** Mouse moved over the canvas (CSS px relative to the canvas). */
   hover(sx: number, sy: number): void;
   hoverEnd(): void;
 }
 
 const HOLD_KEYS = new Set(["Space", "KeyJ", "KeyK"]);
+/** Mouse buttons that throw the rope -> their bit in `PointerEvent.buttons`. */
+const MOUSE_BITS: Readonly<Record<number, number>> = { 0: 1, 2: 2 };
+/** Same order as `padButtons`. */
+const MENU_ACTIONS: readonly MenuAction[] = ["confirm", "back", "restart", "pause"];
 
 export class InputManager {
-  /** When false every device is ignored (overlays open, paused...). */
+  /** When false no device plays (overlays open, paused...); gamepads go to `menu`. */
   enabled = true;
   lastDevice: Device = "mouse";
   /** Touch presses use auto-aim. */
   autoAimTouch = false;
 
-  /** Which source currently holds the rope (release only from that source). */
+  /** Which source currently holds the rope (release only from that source): `p<pointer>:<button>`, `k<key>` or `pad`. */
   private active: string | null = null;
-  private padPrev: boolean[] = [];
-  /** `Gamepad.index` of the pad `padPrev` belongs to (-1 = none). */
+  /** Buttons at the last poll per connected pad (`Gamepad.index`). */
+  private pads = new Map<number, boolean[]>();
+  /** `Gamepad.index` of the pad in the player's hands (-1 = none yet). */
   private padIndex = -1;
   private readonly ac = new AbortController();
 
@@ -89,30 +98,44 @@ export class InputManager {
     this.h.release();
   }
 
+  /** The pointer is gone: whichever of its buttons held the rope lets go. */
+  private endPointer(id: number): void {
+    if (this.active?.startsWith(`p${id}:`)) this.cancelHold();
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     if (!this.enabled) return;
     const touch = e.pointerType === "touch" || e.pointerType === "pen";
     this.lastDevice = touch ? "touch" : "mouse";
-    if (!touch && e.button !== 0 && e.button !== 2) return;
+    if (!touch && !(e.button in MOUSE_BITS)) return;
     e.preventDefault();
+    this.beginPointer(e, touch ? this.autoAimTouch : e.button === 2);
+  };
+
+  private beginPointer(e: PointerEvent, auto: boolean): void {
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
       // capture is best-effort
     }
     const p = this.local(e);
-    const auto = (touch && this.autoAimTouch) || (!touch && e.button === 2);
-    this.begin(`p${e.pointerId}`, auto ? { kind: "auto" } : { kind: "screen", sx: p.x, sy: p.y });
-  };
+    this.begin(`p${e.pointerId}:${e.button}`, auto ? { kind: "auto" } : { kind: "screen", sx: p.x, sy: p.y });
+  }
 
   private onPointerUp = (e: PointerEvent): void => {
-    this.end(`p${e.pointerId}`);
+    this.endPointer(e.pointerId);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
     if (e.pointerType !== "mouse") return;
-    // The button came up where we never saw it (alert, context menu, outside the window).
-    if (e.buttons === 0) this.end(`p${e.pointerId}`);
+    // A button that goes down or up while another one is held is reported as a move with `button` set (else -1).
+    const down = (button: number): boolean => (e.buttons & MOUSE_BITS[button]) !== 0;
+    if (e.button in MOUSE_BITS && down(e.button)) {
+      if (this.enabled) this.beginPointer(e, e.button === 2);
+    } else {
+      // Ask for the state, not the change: a button may have come up where we never saw it (alert, outside the window).
+      for (const b of [0, 2]) if (!down(b)) this.end(`p${e.pointerId}:${b}`);
+    }
     this.lastDevice = "mouse";
     const p = this.local(e);
     this.h.hover(p.x, p.y);
@@ -164,54 +187,56 @@ export class InputManager {
   /** Poll gamepads once per frame. */
   pollGamepad(): void {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return;
-    let pad: Gamepad | null = null;
+    let connected: Gamepad[];
     try {
-      for (const p of navigator.getGamepads()) {
-        if (p && p.connected) {
-          pad = p;
-          break;
-        }
-      }
+      connected = Array.from(navigator.getGamepads()).filter((p): p is Gamepad => !!p?.connected);
     } catch {
       // Blocked by permissions policy (e.g. an embedding iframe): no gamepad support.
-      pad = null;
+      return;
     }
-    if (!pad || pad.index !== this.padIndex) {
-      // Disconnected (or another pad took over): a rope held by the pad must not stay stuck.
-      // A pad that appears starts from "all up" (browsers reveal a pad on its first press).
-      this.end("pad");
-      this.padIndex = pad ? pad.index : -1;
-      this.padPrev = [];
-      if (!pad) return;
+    const before = this.pads;
+    this.pads = new Map(connected.map((p) => [p.index, this.padButtons(p)]));
+    // A pad that appears starts from "all up" (browsers reveal a pad on its first press).
+    const edge = (p: Gamepad, i: number): boolean => this.pads.get(p.index)![i] && !before.get(p.index)?.[i];
+
+    let pad = connected.find((p) => p.index === this.padIndex);
+    let now = pad ? this.pads.get(pad.index)! : [];
+    // Let go, or unplugged: a rope held by the pad must not stay stuck.
+    if (!now[0]) this.end("pad");
+    // An idle pad (a wheel, a spare one) must not mute the one in use, and a pad the system shows twice must not
+    // press everything twice: another pad takes over with a fresh press, once this one has all buttons up.
+    if (!now.includes(true)) pad = connected.find((p) => MENU_ACTIONS.some((_, i) => edge(p, i))) ?? pad;
+    if (!pad) return;
+    this.padIndex = pad.index;
+    now = this.pads.get(pad.index)!;
+    if (now.some((v, i) => v !== !!before.get(pad.index)?.[i])) this.lastDevice = "gamepad";
+
+    if (!this.enabled) {
+      const pressed = MENU_ACTIONS.find((_, i) => edge(pad, i));
+      if (pressed) this.h.menu(pressed);
+      return;
     }
-    const now = this.padButtons(pad);
-    const was = this.padPrev;
-    this.padPrev = now;
-    if (!this.enabled) return;
-    const edge = (i: number) => now[i] && !was[i];
-    if (now.some((v, i) => v !== !!was[i])) this.lastDevice = "gamepad";
-    if (edge(0)) {
-      const ax = Number.isFinite(pad.axes[2]) ? pad.axes[2] : 0;
-      const ay = Number.isFinite(pad.axes[3]) ? pad.axes[3] : 0;
-      const mag = Math.sqrt(ax * ax + ay * ay);
-      this.begin(
-        "pad",
-        mag > 0.45 ? { kind: "dir", dx: Math.round(ax * 1000), dy: Math.round(ay * 1000) } : { kind: "auto" },
-      );
-    } else if (!now[0] && was[0]) {
-      this.end("pad");
-    }
-    if (edge(1)) this.h.respawn();
-    if (edge(2)) {
+    if (edge(pad, 0)) this.begin("pad", this.stickAim(pad));
+    if (edge(pad, 1)) this.h.respawn();
+    if (edge(pad, 2)) {
       this.active = null;
       this.h.restart();
     }
-    if (edge(3)) this.h.pause();
+    if (edge(pad, 3)) this.h.pause();
   }
 
   /** [grapple (A / RT), respawn (B), restart (Y), pause (Start)] */
   private padButtons(pad: Gamepad): boolean[] {
     const btn = (i: number) => !!pad.buttons[i]?.pressed;
     return [btn(0) || btn(7), btn(1), btn(3), btn(9)];
+  }
+
+  /** Where the right stick points; auto-aim when it is centered, or when nobody knows which axes it is on. */
+  private stickAim(pad: Gamepad): PressAim {
+    const axis = (i: number) => (pad.mapping === "standard" && Number.isFinite(pad.axes[i]) ? pad.axes[i] : 0);
+    const ax = axis(2);
+    const ay = axis(3);
+    if (Math.sqrt(ax * ax + ay * ay) <= 0.45) return { kind: "auto" };
+    return { kind: "dir", dx: Math.round(ax * 1000), dy: Math.round(ay * 1000) };
   }
 }

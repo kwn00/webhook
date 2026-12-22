@@ -1,6 +1,18 @@
 /** Smooth follow camera with look-ahead, speed zoom and screen shake. Client-only, cosmetic. */
-import { STREET_Y } from "@/game/constants";
+import { RESPAWN_TICKS, STREET_Y } from "@/game/constants";
 import type { Camera } from "./types";
+
+/** Ticks of the respawn freeze the camera stays with the crash. */
+const CRASH_HOLD_TICKS = 12;
+
+/**
+ * How far (0..1) the camera is on its way from a crash to the respawn spot: 0 while the crash is shown, 1 when
+ * control returns. `alpha` is the render interpolation towards the current tick.
+ */
+export function respawnPan(respawnTimer: number, alpha: number): number {
+  const elapsed = RESPAWN_TICKS - respawnTimer + alpha - CRASH_HOLD_TICKS;
+  return Math.max(0, Math.min(1, elapsed / (RESPAWN_TICKS - CRASH_HOLD_TICKS)));
+}
 
 export class CameraRig {
   readonly cam: Camera = { x: 0, y: 900, zoom: 1, shakeX: 0, shakeY: 0 };
@@ -8,6 +20,10 @@ export class CameraRig {
   private h = 1;
   private shake = 0;
   private zoomTarget = 1;
+  /** Shifts the followed point sideways, as a fraction of the view width (framing beside the title cards). */
+  offsetX = 0;
+  /** A `pan` in progress: where it began and where it ends. */
+  private panning: { x: number; y: number; zoom: number; tx: number; ty: number } | null = null;
 
   resize(cssW: number, cssH: number): void {
     const before = this.baseZoom();
@@ -20,6 +36,7 @@ export class CameraRig {
     if (isFinite(k) && k > 0) {
       this.cam.zoom *= k;
       this.zoomTarget *= k;
+      if (this.panning) this.panning.zoom *= k;
     }
   }
 
@@ -42,6 +59,7 @@ export class CameraRig {
 
   /** Jump straight to a target (level load / restart). */
   snap(x: number, y: number): void {
+    this.panning = null;
     this.cam.zoom = this.zoomTarget = this.baseZoom();
     const t = this.target(x, y, 0, 0);
     this.cam.x = t.x;
@@ -49,12 +67,33 @@ export class CameraRig {
     this.shake = 0;
   }
 
+  /**
+   * Swing over to a resting target, `p` (0..1, see `respawnPan`) of the way there. It eases in and out and has
+   * arrived at 1; the next `follow` finishes a pan that slow frames cut short, so the player is always in view.
+   */
+  pan(px: number, py: number, p: number, dt: number): void {
+    const c = this.cam;
+    if (!this.panning) {
+      const from = { x: c.x, y: c.y, zoom: c.zoom };
+      c.zoom = this.baseZoom();
+      const t = this.target(px, py, 0, 0);
+      this.panning = { ...from, tx: t.x, ty: t.y };
+    }
+    const m = this.panning;
+    const k = p * p * (3 - 2 * p);
+    this.zoomTarget = this.baseZoom();
+    c.zoom = m.zoom + (this.zoomTarget - m.zoom) * k;
+    c.x = m.x + (m.tx - m.x) * k;
+    c.y = m.y + (m.ty - m.y) * k;
+    this.updateShake(dt);
+  }
+
   private target(px: number, py: number, vx: number, vy: number): { x: number; y: number } {
     const z = this.cam.zoom;
     const viewW = this.w / z;
     const viewH = this.h / z;
     const lead = Math.max(-260, Math.min(420, vx * 0.32));
-    let x = px + viewW * 0.12 + lead;
+    let x = px + viewW * (0.12 + this.offsetX) + lead;
     let y = py + Math.max(-200, Math.min(240, vy * 0.18)) - viewH * 0.06;
     // Keep the street (death line) from rising above ~78% of the screen height.
     const maxY = STREET_Y + 120 - viewH * 0.5;
@@ -70,6 +109,11 @@ export class CameraRig {
     if (!isFinite(px) || !isFinite(py)) return;
     if (!isFinite(vx)) vx = 0;
     if (!isFinite(vy)) vy = 0;
+    if (this.panning) {
+      this.cam.x = this.panning.tx;
+      this.cam.y = this.panning.ty;
+      this.panning = null;
+    }
     const speed = Math.sqrt(vx * vx + vy * vy);
     const k = Math.min(1, speed / 2200);
     this.zoomTarget = this.baseZoom() * (1 - 0.16 * k);

@@ -5,7 +5,7 @@
  */
 import { AIM_CLAMP, DT, HOOK_RANGE, MAX_EVENTS, MAX_SPEED, SIM_VERSION, TICK_RATE } from "@/game/constants";
 import type { Level } from "@/game/level";
-import { InputFeeder, decodeInputs, encodeInputs } from "@/game/replay";
+import { decodeInputs, encodeInputs } from "@/game/replay";
 import {
   type FxEvent,
   type InputEvent,
@@ -19,12 +19,17 @@ import {
   previewHook,
   step,
 } from "@/game/sim";
+import { tapIsWasted } from "./assist";
 import type { AudioEngine } from "./audio";
-import { CameraRig } from "./camera";
+import { CameraRig, respawnPan } from "./camera";
+import { Coach } from "./coach";
+import { coastLevel, startCoast, stepCoast } from "./coast";
+import { Demo, type DemoOptions } from "./demo";
+import { GHOST_STRIDE, type GhostTrack, buildGhostTrack } from "./ghost-track";
 import { InputManager, type PressAim } from "./input";
 import { type GameRenderer, type RendererKind, createRenderer } from "./render";
 import { type Detail, DetailGovernor, ResolutionGovernor } from "./render/governor";
-import { getLocalBest } from "./storage";
+import { clearDetail, getLocalBest, loadDetail, saveDetail } from "./storage";
 import type {
   AimView,
   GameCallbacks,
@@ -42,52 +47,23 @@ const NO_GHOSTS: GhostView[] = [];
 /** Max simulation steps per animation frame (avoid spiral of death). */
 const MAX_STEPS_PER_FRAME = 30;
 
-/** Floats per ghost tick: x, y, hookX, hookY (NaN when not hooked), fromX, fromY. */
-const GHOST_STRIDE = 6;
-
-interface GhostTrack {
-  /**
-   * Per tick k (the state after k steps): position, rope end, and the point the step into tick k
-   * started from (`prevX/prevY`: the previous position, or the respawn spot after a respawn).
-   * The player view interpolates from that same point, so a ghost is drawn exactly where a
-   * player with the same inputs is, respawns included (a respawn can be a short hop).
-   */
-  data: Float32Array;
-  /** Ticks to the finish. */
-  ticks: number;
-}
+/** After a pause the run waits this long for a press before it goes on by itself (HudSnapshot.resumeMs starts here). */
+export const RESUME_MS = 1200;
 
 interface LoadedGhost {
   spec: GhostSpec;
   track: GhostTrack;
 }
 
-/** Replays a ghost's inputs (the loop of `simulateRun`). Null unless the run finishes. */
-function buildGhostTrack(level: Level, events: readonly InputEvent[]): GhostTrack | null {
-  const s = createSim(level, false);
-  const feeder = new InputFeeder(events);
-  let data = new Float32Array(GHOST_STRIDE * 4096);
-  const push = (): void => {
-    const i = s.tick * GHOST_STRIDE;
-    if (i + GHOST_STRIDE > data.length) {
-      const grown = new Float32Array(data.length * 2);
-      grown.set(data);
-      data = grown;
-    }
-    data[i] = s.x;
-    data[i + 1] = s.y;
-    data[i + 2] = s.hooked ? s.hookX : NaN;
-    data[i + 3] = s.hooked ? s.hookY : NaN;
-    data[i + 4] = s.prevX;
-    data[i + 5] = s.prevY;
-  };
-  push();
-  while (!s.finished && !s.timedOut) {
-    step(level, s, feeder.at(s.tick));
-    push();
-  }
-  if (!s.finished) return null;
-  return { data: data.slice(0, (s.tick + 1) * GHOST_STRIDE), ticks: s.tick };
+/** The visitor asked their browser to save data, and has not asked for a picture quality. */
+function savesData(settings: Settings): boolean {
+  if (settings.qualityChosen) return false;
+  return (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+}
+
+/** Ticks as whole ms. */
+function toMs(ticks: number): number {
+  return Math.round((ticks * 1000) / TICK_RATE);
 }
 
 interface PendingInput {
@@ -106,18 +82,24 @@ export class Game {
   /** Lowers the render resolution when frames run slow (keeps the sim untouched). */
   private readonly governor = new ResolutionGovernor();
   /**
-   * The device could not hold its frame rate on "high" even at the lowest resolution, so this
-   * session renders on "low" (the saved setting is untouched; choosing a quality again clears it).
+   * What this device was found too slow for, now or on an earlier visit (the saved setting is untouched;
+   * choosing a quality clears it). "high" could not hold its frame rate even at the lowest resolution: draw on "low".
    */
   private autoLow = false;
-  /** "low" was too slow as well: the renderer draws its 2D city. */
+  /** "low" was too slow as well, or the visitor saves data: the renderer draws its 2D city. */
   private flat = false;
+  /** That one was too slow in WebGL: the Canvas 2D renderer draws it. */
+  private basic = false;
   private readonly detail = new DetailGovernor();
+  /** A step down taken in this session that has yet to prove itself before the next visit starts with it. */
+  private unsaved: Detail | null = null;
   private readonly rig = new CameraRig();
   private readonly input: InputManager;
   private readonly ro: ResizeObserver | null = null;
   /** Fires when devicePixelRatio changes (window moved to another screen, browser zoom). */
   private dprQuery: MediaQueryList | null = null;
+  /** The host or the pixel ratio changed: the next frame resizes before it draws (resizing clears the canvas). */
+  private needsResize = false;
 
   private sim: SimState | null = null;
   /** Cosmetic copy that keeps flying after the finish line (never recorded). */
@@ -125,12 +107,16 @@ export class Game {
   /** `sim.tick` at the finish; the coast copy counts its own ticks from 0 after it. */
   private finishTick = 0;
   private coastLevel: Level | null = null;
+  /** A recorded run shown in place of the hero while nobody plays. */
+  private demo: Demo | null = null;
   private events: InputEvent[] = [];
   private pending: PendingInput[] = [];
   private acc = 0;
   private lastFrame = 0;
   private raf = 0;
   private paused = false;
+  /** After a pause: ms the run still stands still for unless a press comes first; 0 = not waiting. */
+  private resumeMs = 0;
   private inputEnabled = true;
   private destroyed = false;
 
@@ -141,7 +127,10 @@ export class Game {
 
   private hover: { sx: number; sy: number } | null = null;
   private splitDelta: number | null = null;
+  private splitLabel: string | null = null;
   private splitAt = 0;
+  private coaching = false;
+  private readonly coach = new Coach();
   private readonly hud: HudSnapshot = {
     phase: "loading",
     timeMs: 0,
@@ -166,13 +155,18 @@ export class Game {
     private settings: Settings,
     private readonly audio?: AudioEngine,
   ) {
-    this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
+    const known = settings.qualityChosen ? null : loadDetail();
+    this.autoLow = known !== null && known !== "high";
+    this.basic = known === "canvas";
+    this.flat = this.basic || known === "flat" || savesData(settings);
+    this.mountRenderer(settings.compatRenderer || this.basic ? "canvas2d" : "auto");
     this.input = new InputManager(host, {
       press: (aim) => this.onPress(aim),
       release: () => this.queue(INPUT_RELEASE),
       restart: () => this.restart(),
       respawn: () => this.onRespawn(),
       pause: () => this.cb.onPauseRequest?.(),
+      menu: (action) => this.cb.onMenu?.(action),
       hover: (sx, sy) => {
         this.hover = { sx, sy };
       },
@@ -182,14 +176,15 @@ export class Game {
     });
     this.input.autoAimTouch = settings.autoAimTouch;
     if (typeof ResizeObserver !== "undefined") {
-      this.ro = new ResizeObserver(() => this.resize());
+      this.ro = new ResizeObserver(this.onHostResize);
       this.ro.observe(host);
     } else {
-      window.addEventListener("resize", this.onWindowResize);
+      window.addEventListener("resize", this.onHostResize);
     }
     this.watchDpr();
     this.resize();
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("blur", this.requestPause);
     this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -199,7 +194,7 @@ export class Game {
   load(level: Level): void {
     if (this.destroyed) return;
     this.level = level;
-    this.coastLevel = { ...level, finishX: Infinity };
+    this.coastLevel = coastLevel(level);
     this.renderer.setLevel(level);
     this.ghosts = [];
     this.ghostViews = [];
@@ -250,7 +245,14 @@ export class Game {
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
+    this.resumeMs = 0;
     if (paused) this.input.cancelHold();
+    else if (this.phase === "running") {
+      // The pause dropped the rope: give the player a moment to find the hero and hook again. The release still
+      // waits in `pending`, so a press that ends the wait reaches the sim on the same tick.
+      this.resumeMs = RESUME_MS;
+      this.audio?.ui("countdown");
+    }
     // Wall time spent paused never reaches the sim. The sub-tick accumulator is kept, so the
     // interpolated player and the HUD timer freeze exactly where they were and resume from there.
     this.lastFrame = performance.now();
@@ -262,16 +264,18 @@ export class Game {
     const rendererChanged = settings.compatRenderer !== this.settings.compatRenderer;
     this.settings = settings;
     this.input.autoAimTouch = settings.autoAimTouch;
-    if (qualityChanged || rendererChanged) {
-      this.autoLow = this.flat = false;
-      this.detail.reset();
-    }
-    if (rendererChanged) {
-      this.governor.reset(true);
-      this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
-    } else if (qualityChanged) {
+    if (chosen || qualityChanged || rendererChanged) clearDetail();
+    if (!qualityChanged && !rendererChanged) return;
+    const remount = rendererChanged || this.basic;
+    this.autoLow = this.basic = false;
+    this.flat = savesData(settings);
+    this.unsaved = null;
+    this.detail.reset();
+    this.governor.reset(true);
+    if (remount) this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
+    else {
+      // Also where the quality stays the same: this is what brings the 3D city back.
       this.renderer.setQuality(this.quality);
-      this.governor.reset(true);
       this.renderer.setResolutionScale(this.governor.scale);
       this.resize();
     }
@@ -281,7 +285,26 @@ export class Game {
     if (this.inputEnabled === enabled) return;
     this.inputEnabled = enabled;
     this.input.enabled = enabled;
-    if (!enabled) this.input.cancelHold();
+    if (enabled) this.endDemo();
+    else this.input.cancelHold();
+  }
+
+  /** First-run prompts in `HudSnapshot.coach`. */
+  setCoaching(on: boolean): void {
+    this.coaching = on;
+    this.coach.reset();
+  }
+
+  /**
+   * Show a recorded run (encoded inputs) as the hero while the game waits in "ready" with its input disabled; null
+   * ends it. Every call starts at the beginning. `restart`, `load` and enabling the input end it too, always with
+   * the start roof as it was; a pause freezes it. At the finish it loops, or ends and calls `onDemoEnd`.
+   */
+  setDemo(inputs: string | null, opts: DemoOptions = {}): void {
+    this.endDemo();
+    if (!this.level || inputs === null || this.destroyed) return;
+    const events = decodeInputs(inputs);
+    if (events) this.demo = new Demo(this.level, this.coastLevel!, events, opts);
   }
 
   getHud(): HudSnapshot {
@@ -293,11 +316,12 @@ export class Game {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     if (this.ro) this.ro.disconnect();
-    else window.removeEventListener("resize", this.onWindowResize);
+    else window.removeEventListener("resize", this.onHostResize);
     this.dprQuery?.removeEventListener("change", this.onDprChange);
     this.dprQuery = null;
     this.input.destroy();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("blur", this.requestPause);
     this.renderer.destroy();
     this.canvas.remove();
   }
@@ -312,12 +336,21 @@ export class Game {
     return this.autoLow ? "low" : this.settings.quality;
   }
 
+  /** The run stands still: paused, or waiting for the player after a pause. */
+  private get frozen(): boolean {
+    return this.paused || this.resumeMs > 0;
+  }
+
   /** Dynamic resolution first; where that is not enough, less detail (see DetailGovernor). */
   private govern(rawMs: number): void {
-    const measuring = this.phase === "running" && !this.paused && !document.hidden;
+    const measuring = this.phase === "running" && !this.frozen && !document.hidden;
     if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
     if (!measuring) return;
-    this.detail.update(rawMs, this.flat ? "flat" : this.quality, this.governor);
+    this.detail.update(rawMs, this.basic ? "canvas" : this.flat ? "flat" : this.quality, this.governor);
+    if (this.unsaved && this.detail.settled) {
+      if (!this.settings.qualityChosen) saveDetail(this.unsaved);
+      this.unsaved = null;
+    }
     if (this.detail.urgent) this.changeDetail();
   }
 
@@ -326,14 +359,22 @@ export class Game {
     const want: Detail | null = this.detail.wanted;
     if (!want) return;
     this.detail.taken();
-    if (want === "flat") {
-      this.flat = true;
-      if (!this.renderer.simplify?.()) return;
-    } else {
-      this.autoLow = want === "low";
-      this.renderer.setQuality(this.quality);
-    }
+    const before = this.quality;
+    this.autoLow = want !== "high";
+    if (want === "flat" || want === "canvas") this.flat = true;
+    if (want === "canvas") this.basic = true;
+    const webgl = this.renderer.kind === "webgl";
+    // Without WebGL (never there, or lost for good) there is nothing below "low" to go to.
+    if (!webgl && this.quality === before) return;
+    this.unsaved = want === "high" ? null : webgl ? want : "low";
     this.governor.reset(true);
+    if (webgl && this.basic) {
+      this.mountRenderer("canvas2d");
+      return;
+    }
+    // In this order: a quality set later means that the player wants the 3D city (see setSettings).
+    if (this.quality !== before) this.renderer.setQuality(this.quality);
+    if (this.flat) this.renderer.simplify?.();
     this.renderer.setResolutionScale(this.governor.scale);
     this.resize();
   }
@@ -350,7 +391,7 @@ export class Game {
     let canvas = this.createCanvas();
     let renderer: GameRenderer;
     try {
-      renderer = createRenderer(canvas, { prefer, onFatal: this.onRendererFatal });
+      renderer = createRenderer(canvas, { prefer, flat: this.flat, onFatal: this.onRendererFatal, onContextLost: this.onContextLost });
     } catch (err) {
       if (prefer === "canvas2d") throw err;
       console.warn("[webhook] WebGL renderer failed to start; using the Canvas 2D fallback.", err);
@@ -383,8 +424,26 @@ export class Game {
     }, 0);
   };
 
+  /** The picture is black until the context is back: nobody should have to fly blind (outside the context event). */
+  private onContextLost = (): void => {
+    setTimeout(this.requestPause, 0);
+  };
+
+  /** The player cannot see or control a run in progress any more. */
+  private requestPause = (): void => {
+    if (!this.destroyed && this.phase === "running" && !this.paused) this.cb.onPauseRequest?.();
+  };
+
+  private endDemo(): void {
+    if (!this.demo) return;
+    this.demo = null;
+    this.rig.offsetX = 0;
+    if (this.phase === "ready") this.rig.snap(this.level!.start.x, this.level!.start.y);
+  }
+
   private reset(): void {
     const level = this.level!;
+    this.endDemo();
     // Drop a held rope first: its release belongs to the attempt being thrown away and must
     // not be queued into (and recorded as the first input of) the next one.
     this.input.cancelHold();
@@ -393,11 +452,12 @@ export class Game {
     this.events = [];
     this.pending = [];
     this.acc = 0;
-    this.splitDelta = null;
+    this.resumeMs = 0;
+    this.splitDelta = this.splitLabel = null;
+    this.coach.reset();
     const pb = getLocalBest(level.day);
-    const pbOk = pb && pb.version === SIM_VERSION;
-    this.pbSplits = pbOk ? pb.splits : null;
-    this.pbTimeMs = pbOk ? pb.timeMs : null;
+    this.pbSplits = pb ? pb.splits : null;
+    this.pbTimeMs = pb ? pb.timeMs : null;
     // Restarts are instant: the player must be on screen (and mouse aim relative to it) at once.
     this.rig.snap(level.start.x, level.start.y);
     this.changeDetail();
@@ -413,6 +473,7 @@ export class Game {
   }
 
   private resize(): void {
+    this.needsResize = false;
     const rect = this.host.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
@@ -424,7 +485,9 @@ export class Game {
     this.governor.reset();
   }
 
-  private onWindowResize = (): void => this.resize();
+  private onHostResize = (): void => {
+    this.needsResize = true;
+  };
 
   /** Re-arm a one-shot media query that fires when devicePixelRatio changes. */
   private watchDpr(): void {
@@ -440,11 +503,11 @@ export class Game {
   private onDprChange = (): void => {
     if (this.destroyed) return;
     this.watchDpr();
-    this.resize();
+    this.needsResize = true;
   };
 
   private onVisibility = (): void => {
-    if (document.hidden && this.phase === "running" && !this.paused) this.cb.onPauseRequest?.();
+    if (document.hidden) this.requestPause();
     this.lastFrame = performance.now();
   };
 
@@ -467,6 +530,7 @@ export class Game {
       this.setPhase("running");
       this.acc = DT; // start stepping on the very next frame
     }
+    this.resumeMs = 0;
     if (aim.kind === "auto") {
       this.queue(INPUT_PRESS_AUTO);
       return;
@@ -488,11 +552,14 @@ export class Game {
       this.queue(INPUT_PRESS_AUTO);
       return;
     }
-    this.queue(INPUT_PRESS, dx, dy);
+    const assist = this.input.lastDevice === "touch" && tapIsWasted(this.level!, s, dx, dy);
+    if (assist) this.queue(INPUT_PRESS_AUTO);
+    else this.queue(INPUT_PRESS, dx, dy);
   }
 
   private onRespawn(): void {
     if (!this.canAct() || this.phase !== "running") return;
+    this.resumeMs = 0;
     this.queue(INPUT_RESPAWN);
   }
 
@@ -507,6 +574,7 @@ export class Game {
       for (const e of batch) this.events.push(e);
     }
     step(level, s, batch);
+    if (this.coaching) this.coach.tick(s, this.input.lastDevice === "mouse");
     this.drainFx(s);
     if (s.finished) this.finish();
     else if (s.timedOut) {
@@ -557,14 +625,20 @@ export class Game {
     const s = this.sim!;
     const splitTicks = s.splits[index];
     if (splitTicks === undefined) return;
-    const splitMs = Math.round((splitTicks * 1000) / TICK_RATE);
-    let delta: number | null = null;
-    if (this.pbSplits && this.pbSplits[index] !== undefined) {
-      delta = Math.round(((splitTicks - this.pbSplits[index]) * 1000) / TICK_RATE);
-    }
-    this.splitDelta = delta;
+    const since = (splits: readonly number[] | null): number | null => {
+      const other = splits?.[index];
+      return other === undefined ? null : toMs(splitTicks - other);
+    };
+    const rival = this.target;
+    this.splitDelta = since(rival ? rival.track.splits : this.pbSplits);
+    this.splitLabel = rival ? rival.spec.name : null;
     this.splitAt = performance.now();
-    this.cb.onCheckpoint?.(index, splitMs, delta);
+    this.cb.onCheckpoint?.(index, toMs(splitTicks), since(this.pbSplits));
+  }
+
+  /** The run to beat, if the player has one. */
+  private get target(): LoadedGhost | undefined {
+    return this.ghosts.find((g) => g.spec.target);
   }
 
   private finish(): void {
@@ -572,22 +646,14 @@ export class Game {
     const s = this.sim!;
     this.setPhase("finished");
     this.finishTick = s.tick;
-    this.coast = {
-      ...s,
-      // Own tick budget, so the cosmetic coast does not hit the run time limit and freeze mid-air.
-      tick: 0,
-      finished: false,
-      hooked: false,
-      held: false,
-      ledge: -1,
-      splits: s.splits.slice(),
-      ringsUsed: s.ringsUsed.slice(),
-      fx: [],
-    };
+    this.coast = startCoast(s);
     let rings = 0;
     for (let i = 0; i < s.ringsUsed.length; i++) rings += s.ringsUsed[i];
-    if (this.pbTimeMs !== null) {
-      this.splitDelta = s.finishMs - this.pbTimeMs;
+    const rival = this.target;
+    const toBeat = rival ? rival.track.finishMs : this.pbTimeMs;
+    if (toBeat !== null) {
+      this.splitDelta = s.finishMs - toBeat;
+      this.splitLabel = rival ? rival.spec.name : null;
       this.splitAt = performance.now();
     }
     const inputs = encodeInputs(this.events);
@@ -612,13 +678,15 @@ export class Game {
     const rawMs = now - this.lastFrame;
     const dt = Math.min(0.1, Math.max(0, rawMs / 1000));
     this.lastFrame = now;
+    if (this.needsResize) this.resize();
     this.govern(rawMs);
     this.input.pollGamepad();
 
     const level = this.level;
     if (!level || !this.sim) return;
 
-    if (!this.paused && (this.phase === "running" || (this.phase === "finished" && this.coast))) {
+    if (this.resumeMs > 0 && !this.paused) this.resumeMs = Math.max(0, this.resumeMs - dt * 1000);
+    if (!this.frozen && (this.phase === "running" || (this.phase === "finished" && this.coast))) {
       this.acc += dt;
       if (this.phase === "running") {
         let steps = 0;
@@ -635,7 +703,7 @@ export class Game {
       if (this.phase === "finished" && this.coast && this.coastLevel) {
         let steps = 0;
         while (this.acc >= DT && steps < MAX_STEPS_PER_FRAME) {
-          step(this.coastLevel, this.coast, null);
+          stepCoast(this.coastLevel, this.coast);
           this.drainFx(this.coast);
           this.acc -= DT;
           steps++;
@@ -644,19 +712,23 @@ export class Game {
       }
     }
 
+    const demo = this.playDemo(dt);
     // Read after stepping: a timeout inside tick() replaces the sim.
     const s = this.sim;
     const coasting = this.phase === "finished" && this.coast !== null;
-    const view = coasting ? this.coast! : s;
-    // Render interpolation between the last two ticks. Frozen states (ready, coast at its limit)
-    // show the latest tick; while paused acc is frozen, so the picture does not move.
-    const alpha = this.phase === "ready" || view.timedOut ? 1 : Math.min(1, this.acc / DT);
+    const view = demo ? demo.view : coasting ? this.coast! : s;
+    // Render interpolation between the last two ticks. States that stand still (ready, coast at its limit)
+    // show the latest tick; while frozen acc does not change either, so the picture does not move.
+    const alpha = demo ? demo.alpha : this.phase === "ready" || view.timedOut ? 1 : Math.min(1, this.acc / DT);
     const px = view.prevX + (view.x - view.prevX) * alpha;
     const py = view.prevY + (view.y - view.prevY) * alpha;
     const speed = Math.sqrt(view.vx * view.vx + view.vy * view.vy);
 
-    if (this.phase === "ready" && !this.inputEnabled) {
+    const pan = view.respawnTimer > 0 ? respawnPan(view.respawnTimer, alpha) : 0;
+    if (this.phase === "ready" && !this.inputEnabled && !this.paused && !demo) {
       this.rig.drift(level.start, now / 1000, dt);
+    } else if (pan > 0) {
+      this.rig.pan(view.safeX, view.safeY, pan, dt);
     } else {
       this.rig.follow(px, py, view.vx, view.vy, dt);
     }
@@ -667,6 +739,7 @@ export class Game {
     const gt = this.phase === "ready" ? 0 : Math.max(0, viewTick - 1 + alpha);
     for (let i = 0; i < this.ghosts.length; i++) this.updateGhost(i, gt, px);
 
+    const finished = demo ? demo.finishMs !== null : this.phase === "finished";
     const player: PlayerView = {
       x: px,
       y: py,
@@ -679,7 +752,7 @@ export class Game {
       hookY: view.hookY,
       ledge: view.ledge >= 0,
       respawning: view.respawnTimer > 0,
-      finished: this.phase === "finished",
+      finished,
     };
 
     const frame: RenderFrame = {
@@ -688,17 +761,47 @@ export class Game {
       camera: this.rig.cam,
       level,
       player,
-      aim: this.computeAim(s),
-      ghosts: this.settings.showGhosts ? this.ghostViews : NO_GHOSTS,
-      ringsUsed: s.ringsUsed,
-      checkpoint: s.checkpoint,
-      phase: this.phase,
+      aim: demo ? null : this.computeAim(s),
+      ghosts: this.settings.showGhosts && !demo ? this.ghostViews : NO_GHOSTS,
+      ringsUsed: view.ringsUsed,
+      checkpoint: view.checkpoint,
+      // A demo is no run: "loading" keeps the start markers away and lets the 3D city still arrive meanwhile.
+      phase: !demo ? this.phase : finished ? "finished" : "loading",
     };
     this.renderer.render(frame);
-    const audible = this.phase === "running" && !this.paused;
-    this.audio?.update(audible ? speed : 0, audible && view.hooked, this.paused ? "ready" : this.phase);
-    this.updateHud(s, alpha, speed);
+    const watching = demo !== null && demo.opts.sound === true;
+    const audible = (this.phase === "running" || watching) && !this.frozen;
+    this.audio?.update(audible ? speed : 0, audible && view.hooked, this.frozen ? "ready" : audible ? "running" : this.phase);
+    this.updateHud(s, alpha, demo && !watching ? 0 : speed);
+    if (demo && watching) {
+      this.hud.timeMs = demo.timeMs;
+      this.hud.progress = this.progressAt(demo.finishMs === null ? view.x : level.finishX);
+    }
   };
+
+  /** Advance the demo, if one is to be seen right now. Its effects are for the eye only, unless someone is watching the run. */
+  private playDemo(dt: number): Demo | null {
+    const demo = this.demo;
+    if (!demo || this.phase !== "ready" || this.inputEnabled) return null;
+    if (this.paused) return demo;
+    const now = demo.advance(dt, (d) => {
+      for (const ev of d.fx!) {
+        this.renderer.fx(ev);
+        if (demo.opts.sound) this.audio?.fx(ev);
+      }
+      d.fx!.length = 0;
+    });
+    if (now === "end") {
+      this.endDemo();
+      this.cb.onDemoEnd?.();
+      return null;
+    }
+    if (now === "cut") {
+      this.rig.offsetX = demo.opts.offsetX ?? 0;
+      this.rig.snap(demo.view.x, demo.view.y);
+    }
+    return demo;
+  }
 
   private updateGhost(i: number, t: number, playerX: number): void {
     const g = this.ghosts[i];
@@ -720,9 +823,13 @@ export class Game {
     const done = t >= last ? Math.max(0, 1 - (t - last) / 90) : 1;
     const near = Math.min(1, Math.abs(v.x - playerX) / 60);
     v.alpha = done * (0.35 + 0.65 * near);
-    const level = this.level!;
-    const span = level.finishX - level.start.x;
-    this.hud.ghosts[i].progress = Math.max(0, Math.min(1, (v.x - level.start.x) / span));
+    this.hud.ghosts[i].progress = this.progressAt(v.x);
+  }
+
+  /** Course progress 0..1 at a world x. */
+  private progressAt(x: number): number {
+    const { start, finishX } = this.level!;
+    return Math.max(0, Math.min(1, (x - start.x) / (finishX - start.x)));
   }
 
   private computeAim(s: SimState): AimView | null {
@@ -759,14 +866,15 @@ export class Game {
     else h.timeMs = 0;
     if (h.timeMs < 0) h.timeMs = 0;
     h.speed = Math.min(speed, MAX_SPEED);
-    const span = level.finishX - level.start.x;
-    const x = this.phase === "finished" ? level.finishX : s.x;
-    h.progress = Math.max(0, Math.min(1, (x - level.start.x) / span));
+    h.progress = this.progressAt(this.phase === "finished" ? level.finishX : s.x);
     h.checkpoint = s.checkpoint;
     h.checkpointCount = level.checkpoints.length;
     h.falls = s.falls;
     h.splitDelta = this.splitDelta;
+    h.splitLabel = this.splitLabel;
     h.splitAt = this.splitAt;
     h.hooked = s.hooked;
+    h.coach = this.coaching && this.phase === "running" ? this.coach.step : null;
+    h.resumeMs = Math.ceil(this.resumeMs);
   }
 }

@@ -1,8 +1,10 @@
 import "server-only";
+import { headers } from "next/headers";
 import { SIM_VERSION } from "@/game/constants";
-import { FIRST_DAY, todayKey } from "@/game/day";
+import { todayKey } from "@/game/day";
 import { getGhost } from "./db";
 import { parseDay, parsePlayer } from "./http";
+import { mayRead } from "./ratelimit";
 
 export interface ChallengePreview {
   day: string;
@@ -15,7 +17,7 @@ export async function getChallengePreview(params: Promise<{ day: string; player:
   const p = await params;
   const day = parseDay(p.day);
   const player = parsePlayer(p.player);
-  if (day === null || player === null || day < FIRST_DAY || day > todayKey()) return null;
+  if (day === null || player === null || day > todayKey() || !mayRead(await headers())) return null;
   try {
     const run = await getGhost(day, SIM_VERSION, player);
     return run && { day, name: run.name, timeMs: run.timeMs };

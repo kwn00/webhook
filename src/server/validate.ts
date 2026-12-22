@@ -3,12 +3,13 @@
  * the inputs are replayed on the day's course with the shared `src/game` sim.
  */
 import { isValidName, isValidPlayerId, isValidToken, sanitizeName } from "@/client/identity";
+import { isOffensiveName } from "@/client/wordlist";
 import { MAX_RUN_TICKS, SIM_VERSION, TICK_RATE } from "@/game/constants";
 import { isSubmittableDay, isValidDayKey } from "@/game/day";
 import { getLevel } from "@/game/generator";
 import { MAX_INPUT_STRING, decodeInputs, encodeInputs, simulateRun } from "@/game/replay";
 
-export type SubmitValidationError = "invalid_request" | "invalid_run" | "mismatch" | "day_closed" | "version";
+export type SubmitValidationError = "invalid_request" | "invalid_run" | "mismatch" | "day_closed" | "version" | "bad_name";
 
 export interface ValidRun {
   day: string;
@@ -28,6 +29,14 @@ export type SubmitValidation = { ok: true; run: ValidRun } | { ok: false; error:
 const MAX_TIME_MS = (MAX_RUN_TICKS * 1000) / TICK_RATE;
 /** Raw nickname length accepted before sanitizing (sanitized max is 16). */
 const MAX_RAW_NAME = 64;
+/**
+ * Bounds on the stored log. People make about 10 inputs per second; without a
+ * bound, a valid run can carry thousands of inputs that change nothing and
+ * fill the database.
+ */
+const MAX_INPUTS_BASE = 100;
+const MAX_INPUTS_PER_SECOND = 30;
+const MAX_STORED_LOG = 30_000;
 
 function fail(error: SubmitValidationError): SubmitValidation {
   return { ok: false, error };
@@ -60,6 +69,8 @@ export function validateSubmission(body: unknown, now: number = Date.now()): Sub
   if (inputs.length === 0 || inputs.length > MAX_INPUT_STRING) return fail("invalid_run");
 
   if (!isSubmittableDay(day, now)) return fail("day_closed");
+  const cleanName = sanitizeName(name);
+  if (isOffensiveName(cleanName)) return fail("bad_name");
 
   const events = decodeInputs(inputs);
   if (!events || events.length === 0) return fail("invalid_run");
@@ -69,7 +80,10 @@ export function validateSubmission(body: unknown, now: number = Date.now()): Sub
   if (result.finishMs !== timeMs) return fail("mismatch");
 
   // Store the canonical encoding of the inputs that actually ran (drops anything after the finish).
-  const canonical = encodeInputs(events.filter((e) => e.tick < result.ticks));
+  const ran = events.filter((e) => e.tick < result.ticks);
+  if (ran.length > MAX_INPUTS_BASE + (MAX_INPUTS_PER_SECOND * result.ticks) / TICK_RATE) return fail("invalid_run");
+  const canonical = encodeInputs(ran);
+  if (canonical.length > MAX_STORED_LOG) return fail("invalid_run");
   return {
     ok: true,
     run: {
@@ -77,10 +91,30 @@ export function validateSubmission(body: unknown, now: number = Date.now()): Sub
       version,
       playerId: player,
       token,
-      name: sanitizeName(name),
+      name: cleanName,
       inputs: canonical,
       timeMs,
       falls: result.falls,
     },
   };
+}
+
+export type RenameValidation =
+  | { ok: true; playerId: string; token: string; name: string }
+  | { ok: false; error: "invalid_request" | "bad_name" };
+
+/** Validates a parsed POST /api/name body. */
+export function validateRename(body: unknown): RenameValidation {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return { ok: false, error: "invalid_request" };
+  const { playerId, token, name } = body as Record<string, unknown>;
+  if (typeof playerId !== "string" || typeof token !== "string" || typeof name !== "string") {
+    return { ok: false, error: "invalid_request" };
+  }
+  const player = playerId.toLowerCase();
+  if (!isValidPlayerId(player) || !isValidToken(token) || name.length > MAX_RAW_NAME || !isValidName(name)) {
+    return { ok: false, error: "invalid_request" };
+  }
+  const cleanName = sanitizeName(name);
+  if (isOffensiveName(cleanName)) return { ok: false, error: "bad_name" };
+  return { ok: true, playerId: player, token, name: cleanName };
 }

@@ -1,0 +1,55 @@
+.bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, var(--safe-b));
+  z-index: 10;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 18px;
+  width: max-content;
+  max-width: calc(100vw - 24px - var(--safe-l) - var(--safe-r));
+  padding: 8px 8px 8px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--glow);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.who svg {
+  flex: none;
+  font-size: 18px;
+  color: var(--c1);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  min-width: 6ch;
+  font-size: 18px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

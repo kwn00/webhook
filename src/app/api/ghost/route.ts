@@ -1,6 +1,7 @@
 import { SIM_VERSION } from "@/game/constants";
-import { getGhost } from "@/server/db";
+import { getGhostRun } from "@/server/db";
 import { CACHE, apiError, json, parseDay, parsePlayer, parsePositiveInt, rpcErrorResponse } from "@/server/http";
+import { mayRead } from "@/server/ratelimit";
 
 /**
  * GET /api/ghost?day=YYYY-MM-DD&player=<uuid>&t=<timeMs>[&v=<version>]
@@ -15,9 +16,10 @@ export async function GET(request: Request): Promise<Response> {
   const v = params.get("v");
   if (day === null || player === null || t === null) return apiError("invalid_request");
   if (v !== null && v !== String(SIM_VERSION)) return apiError("not_found");
+  if (!mayRead(request.headers)) return apiError("rate_limited");
   try {
-    const ghost = await getGhost(day, SIM_VERSION, player);
-    if (!ghost || ghost.timeMs !== t) return apiError("not_found");
+    const ghost = await getGhostRun(day, SIM_VERSION, player, t);
+    if (!ghost) return apiError("not_found");
     return json({ playerId: player, name: ghost.name, timeMs: ghost.timeMs, inputs: ghost.inputs }, CACHE.immutable);
   } catch (err) {
     return rpcErrorResponse(err);

@@ -1,5 +1,6 @@
 import type { SVGProps } from "react";
 import type { Weather } from "@/game/level";
+import type { Medal } from "@/game/pace";
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -187,4 +188,32 @@ export function WeatherIcon({ weather, ...p }: IconProps & { weather: Weather })
         </Svg>
       );
   }
+}
+
+export function EyeIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </Svg>
+  );
+}
+
+export function SwordsIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 4l11 11M20 4L9 15" />
+      <path d="M13 17l4-4M11 17l-4-4M16 16l4 4M8 16l-4 4" />
+    </Svg>
+  );
+}
+
+/** Hexagonal medal; `filled` = earned. Its colour comes from `data-medal` (globals.css). */
+export function MedalIcon({ medal, filled = true, ...p }: IconProps & { medal: Medal; filled?: boolean }) {
+  return (
+    <svg width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="medal" data-medal={medal} data-filled={filled || undefined} {...p}>
+      <path d="M12 2l8.7 5v10L12 22l-8.7-5V7z" />
+      <path d="M12 7l1.5 3.2 3.5.4-2.6 2.4.7 3.5L12 14.8l-3.1 1.7.7-3.5L7 10.6l3.5-.4z" />
+    </svg>
+  );
 }

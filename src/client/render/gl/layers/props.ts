@@ -349,7 +349,7 @@ export class Props implements Layer {
     if (fx > v.x0 - this.gateHalf && fx < v.x1 + this.gateHalf) {
       const roof = this.finishRoof;
       const since = t - this.finishFlashAt;
-      const finished = f.frame.phase === "finished";
+      const finished = f.frame.player.finished;
       const dissolve = finished ? (since < 1.2 ? since / 1.2 : 1) : 0;
       const flash = this.flash(t, this.finishFlashAt, FINISH_FLASH);
       this.holo(HOLO_CURTAIN, fx, roof - this.gateTop * 0.5, this.gateHalf - 10, 0, this.gateTop * 0.5, th.accent, 1, 1, dissolve, flash, 0);
@@ -531,7 +531,7 @@ export class Props implements Layer {
     const top = roof - this.gateTop;
     const post = this.gateHalf;
     const flash = this.flash(t, this.finishFlashAt, FINISH_FLASH);
-    const finished = f.frame.phase === "finished";
+    const finished = f.frame.player.finished;
     const acc = th.accent.hex;
     const prim = th.primary.hex;
     // Display colours with full lighting: dark steel that takes the colour of the neon on it.

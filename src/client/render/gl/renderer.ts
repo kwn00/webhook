@@ -68,8 +68,11 @@ const RESTORE_WAIT_MS = 2500;
 const MAX_BAD_FRAMES = 3;
 /** Seconds of fade-in once the 3D city is there. */
 const FADE_IN = 0.7;
-/** Layers whose work the 3D scene takes over completely. */
-const REPLACED = new Set<string>(["backdrop", "buildings", "structures", "foreground"]);
+/**
+ * The layers that draw the 2D city, whose work the 3D scene takes over completely. They are built only when they are
+ * needed and freed when the 3D city is up: up to 24 MB and some 200 ms of baking nobody would see.
+ */
+const CITY_2D = new Set<string>(["backdrop", "buildings", "structures", "foreground"]);
 
 /** Layer names in draw order (`setLayerFilter`, harness `--layers`). */
 export const LAYER_NAMES = ["sky", "backdrop", "buildings", "structures", "street", "props", "actors", "particles", "weather", "foreground"] as const;
@@ -88,7 +91,7 @@ export interface GLRendererOptions {
    * at construction and again after every context restore (fresh objects each time).
    */
   layers?: () => Layer[];
-  /** Draw the city with the 2D layers only and never load the 3D assets. */
+  /** Start with the 2D city and load no 3D assets, until the player picks a quality (see `setQuality`). */
   flat?: boolean;
   /** Show the first 3D picture at once instead of fading in (screenshots). */
   noFade?: boolean;
@@ -189,6 +192,8 @@ interface Core {
   ctx: Ctx;
   block: FrameBlock;
   layers: Layer[];
+  /** Per layer: it exists on the GPU. False for the 2D city while something better draws the city, or is about to. */
+  up: boolean[];
   actors: Actors | null;
   /** Built once the assets are in; `ctx.world3` is set while it draws. */
   world: World3 | null;
@@ -227,7 +232,7 @@ export class GLRenderer implements GameRenderer {
   private assets: GfxAssets | null = null;
   private loading = false;
   /** No 3D city: loading failed, the device proved too slow, or it was not asked for. */
-  private no3d = false;
+  private no3d: boolean;
   /** When the wait for the assets began. */
   private born = performance.now();
   /** The context was lost and came back: a run may be going on, so it waits a moment for the 3D city too. */
@@ -242,6 +247,7 @@ export class GLRenderer implements GameRenderer {
     private readonly canvas: HTMLCanvasElement,
     private readonly opts: GLRendererOptions = {},
   ) {
+    this.no3d = opts.flat === true;
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -286,8 +292,12 @@ export class GLRenderer implements GameRenderer {
   }
 
   setQuality(q: Quality): void {
-    // Asking for "high" after the 2D city took over brings the 3D one back at the next start.
-    if (q === "high" && this.no3d && this.core && !this.core.worldFailed) this.fetchAssets();
+    // Once the 2D city has been on screen, a call means that the player picked a quality: that brings the 3D one, from
+    // the next start on. Before (while the renderer is set up, or right after `simplify`) it is only the quality to use.
+    if (this.no3d && this.shown2d) {
+      this.no3d = false;
+      if (this.core && !this.core.worldFailed) this.fetchAssets();
+    }
     if (q === this.quality) return;
     this.quality = q;
     try {
@@ -326,21 +336,20 @@ export class GLRenderer implements GameRenderer {
 
   /** Get the 3D assets on their way; `prepareWorld` picks them up. */
   private fetchAssets(): void {
-    if (this.opts.flat || this.opts.layers) return;
-    this.no3d = false;
-    if (this.loading || this.assets) return;
+    if (this.opts.layers || this.loading || this.assets) return;
     this.loading = true;
     this.born = performance.now();
     loadGfx().then(
       (a) => {
         this.loading = false;
-        if (this.dead || this.no3d || this.core?.world) releaseGfx(a);
+        const world = this.core?.world;
+        if (this.dead || this.no3d || (world && !world.scene.coarse)) releaseGfx(a);
         else this.assets = a;
       },
       (e: unknown) => {
         this.loading = false;
         this.no3d = true;
-        console.error("[gl] 3D assets could not be loaded, using the 2D city:", e);
+        console.error("[gl] the 3D assets could not be loaded:", e);
       },
     );
   }
@@ -353,15 +362,15 @@ export class GLRenderer implements GameRenderer {
   simplify(): boolean {
     const core = this.core;
     this.no3d = true;
+    this.shown2d = false;
     this.dropAssets();
     if (!core?.ctx.world3) return false;
     core.ctx.world3 = null;
-    this.shown2d = true;
     Object.assign(core.ctx.post.params, { grade: 1, chroma: 0.0012, chromaSpeed: 0.004 });
     try {
       core.world?.dispose();
       core.world = null;
-      if (this.level) this.applyLevel(core, this.level);
+      this.raise2d(core);
       this.applySize(false);
     } catch (e) {
       this.report(e);
@@ -378,7 +387,7 @@ export class GLRenderer implements GameRenderer {
     if (!core) return;
     try {
       const layers = core.layers;
-      for (let i = 0; i < layers.length; i++) layers[i].fx?.(ev, this.now);
+      for (let i = 0; i < layers.length; i++) if (core.up[i]) layers[i].fx?.(ev, this.now);
     } catch (e) {
       this.report(e);
     }
@@ -430,7 +439,7 @@ export class GLRenderer implements GameRenderer {
 
   // ------------------------------------------------------------ diagnostics
 
-  /** The 3D assets are neither wanted nor on their way any more (the harness waits for it). */
+  /** No 3D assets are on their way (the harness waits for it). */
   get settled(): boolean {
     return !this.loading;
   }
@@ -460,6 +469,7 @@ export class GLRenderer implements GameRenderer {
   private build(): void {
     const st = new GLState(this.gl, { forceLdr: this.opts.forceLdr });
     const ctx = new Ctx(st, this.view);
+    ctx.quality = this.quality;
     const block = new FrameBlock(st);
     const layers: Layer[] = this.opts.layers
       ? this.opts.layers()
@@ -475,10 +485,16 @@ export class GLRenderer implements GameRenderer {
           new Weather(),
           new Foreground(),
         ];
-    for (const layer of layers) layer.init(ctx);
     const actors = layers.find((l): l is Actors => l instanceof Actors) ?? null;
-    const core: Core = { ctx, block, layers, actors, world: null, worldFailed: actors === null || !ctx.caps.hdr };
+    const core: Core = { ctx, block, layers, up: layers.map(() => false), actors, world: null, worldFailed: actors === null || !ctx.caps.hdr };
     this.core = core;
+    // The 2D city is left out when the 3D one is going to draw it. (A test's own layer list has no such layers.)
+    const all = core.worldFailed || this.no3d || this.opts.layers !== undefined;
+    for (let i = 0; i < layers.length; i++) {
+      if (!all && CITY_2D.has(LAYER_NAMES[i])) continue;
+      layers[i].init(ctx);
+      core.up[i] = true;
+    }
     this.applyQuality(core);
     this.applySize(true);
     if (this.level) this.applyLevel(core, this.level);
@@ -490,13 +506,13 @@ export class GLRenderer implements GameRenderer {
     const core = this.core;
     if (!core) return;
     this.core = null;
-    for (const layer of core.layers) {
+    core.layers.forEach((layer, i) => {
       try {
-        layer.dispose();
+        if (core.up[i]) layer.dispose();
       } catch (e) {
         this.report(e);
       }
-    }
+    });
     core.world?.dispose();
     core.world = core.ctx.world3 = null;
     core.block.dispose();
@@ -508,8 +524,45 @@ export class GLRenderer implements GameRenderer {
     core.ctx.quality = q;
     core.ctx.post.setQuality(q);
     core.ctx.lights.setQuality(q);
-    for (const layer of core.layers) layer.setQuality?.(q);
-    core.world?.setQuality(q);
+    core.layers.forEach((layer, i) => {
+      if (core.up[i]) layer.setQuality?.(q);
+    });
+    if (core.world) {
+      core.world.setQuality(q);
+      if (!core.world.scene.coarse) this.dropAssets();
+    }
+  }
+
+  /** The 2D city is going to be drawn: build its layers if they are not there. */
+  private raise2d(core: Core): void {
+    if (core.up.every(Boolean)) return;
+    try {
+      for (let i = 0; i < core.layers.length; i++) {
+        if (core.up[i]) continue;
+        core.up[i] = true;
+        const layer = core.layers[i];
+        layer.init(core.ctx);
+        layer.setQuality?.(this.quality);
+        layer.resize?.(core.ctx);
+      }
+      // Everything once more: all layers share the atlas they paint their sprites into.
+      if (this.level) this.applyLevel(core, this.level);
+    } catch (e) {
+      if (this.gl.isContextLost()) return;
+      console.error("[gl] the 2D city could not be built:", e);
+      // Nothing is left to draw the city with here: the caller changes to Canvas 2D (outside of `render`).
+      setTimeout(() => this.fatal(), 0);
+    }
+  }
+
+  /** The 3D city took over: give back what the 2D one holds on the GPU. */
+  private drop2d(core: Core): void {
+    this.shown2d = false;
+    for (let i = 0; i < core.layers.length; i++) {
+      if (!core.up[i] || !CITY_2D.has(LAYER_NAMES[i])) continue;
+      core.up[i] = false;
+      core.layers[i].dispose();
+    }
   }
 
   private applyLevel(core: Core, level: Level): void {
@@ -525,13 +578,16 @@ export class GLRenderer implements GameRenderer {
     ctx.atlas.reset();
     ctx.post.setLevel(theme);
     const atlasHeight = ctx.atlas.height;
-    for (const layer of core.layers) layer.setLevel?.(level, theme);
+    const all = (): void => core.layers.forEach((layer, i) => {
+      if (core.up[i]) layer.setLevel?.(level, theme);
+    });
+    all();
     if (ctx.atlas.height !== atlasHeight) {
       // The shared atlas grew while layers were adding sprites, which rescales every v coordinate:
       // geometry an earlier layer baked from its Regions is stale. The texture never shrinks, so
       // one more pass at the final height is stable (happens once per context, on the first level).
       ctx.atlas.reset();
-      for (const layer of core.layers) layer.setLevel?.(level, theme);
+      all();
     }
     if (core.world) core.world.setLevel(level, theme);
     if (ctx.world3) gradeSolid(ctx.post.params);
@@ -540,14 +596,15 @@ export class GLRenderer implements GameRenderer {
   /** True when this frame can be drawn; false = keep the screen dark a little longer. */
   private prepareWorld(core: Core, frame: RenderFrame): boolean {
     const ctx = core.ctx;
-    if (ctx.world3) return true;
-    if (core.worldFailed || this.no3d || this.opts.flat || this.opts.layers) return true;
+    if (ctx.world3) {
+      this.sharpen(ctx.world3, frame);
+      return true;
+    }
+    if (core.worldFailed || this.no3d || this.opts.layers) return true;
     if (!this.assets) {
       // The title and the start line wait; nobody runs in the dark for longer than a restored context takes to refill.
       const wait = frame.phase !== "running" ? ASSET_WAIT_MS : this.restored ? RESTORE_WAIT_MS : 0;
-      if (!this.shown2d && performance.now() - this.born < wait) return false;
-      this.shown2d = true;
-      return true;
+      return this.shown2d || performance.now() - this.born >= wait;
     }
     if (this.shown2d && frame.phase === "running") return true;
     try {
@@ -560,6 +617,7 @@ export class GLRenderer implements GameRenderer {
       gradeSolid(ctx.post.params);
       this.applySize(false);
       this.fade = this.opts.noFade || this.shown2d ? 0 : 1;
+      this.drop2d(core);
     } catch (e) {
       console.error("[gl] the 3D scene could not be built, using the 2D city:", e);
       core.worldFailed = true;
@@ -568,6 +626,17 @@ export class GLRenderer implements GameRenderer {
     }
     this.dropAssets();
     return true;
+  }
+
+  /**
+   * "high" again after "low": the full-size material sheets are decoded once more, and uploaded between runs,
+   * where a hitch does not hurt.
+   */
+  private sharpen(world: World3, frame: RenderFrame): void {
+    if (!world.scene.coarse || this.no3d || frame.phase === "running") return;
+    if (!this.assets) return this.fetchAssets();
+    world.scene.bakeMaterials(this.assets.materials);
+    this.dropAssets();
   }
 
   private applySize(force: boolean): void {
@@ -600,7 +669,9 @@ export class GLRenderer implements GameRenderer {
     ctx.lights.resize(w, h);
     ctx.batch.setTargetWidth(w);
     ctx.text.setScale(this.view.dpr);
-    for (const layer of core.layers) layer.resize?.(ctx);
+    core.layers.forEach((layer, i) => {
+      if (core.up[i]) layer.resize?.(ctx);
+    });
   }
 
   // ------------------------------------------------------------ frame
@@ -621,7 +692,7 @@ export class GLRenderer implements GameRenderer {
     const p = frame.player;
     const speed01 = p.speed > 0 ? Math.min(1, p.speed / MAX_SPEED) : 0;
     this.speedSmooth += (speed01 - this.speedSmooth) * (1 - Math.exp(-dt * 6));
-    const alive = !p.respawning && frame.phase !== "finished";
+    const alive = !p.respawning && !p.finished;
     const height = STREET_Y - p.y;
     ctx.t = t;
     ctx.dt = dt;
@@ -640,7 +711,12 @@ export class GLRenderer implements GameRenderer {
       return;
     }
     const world = ctx.world3;
-    const skip = (i: number): boolean => (hidden !== null && hidden[i]) || (world !== null && REPLACED.has(LAYER_NAMES[i]));
+    if (!world) {
+      this.raise2d(core);
+      this.shown2d = true;
+    }
+    const up = core.up;
+    const skip = (i: number): boolean => (hidden !== null && hidden[i]) || !up[i];
 
     view.setCamera(frame.camera);
     st.stats.beginFrame();
@@ -767,6 +843,7 @@ export class GLRenderer implements GameRenderer {
     e.preventDefault();
     this.teardown();
     this.armRestoreTimer();
+    if (!this.dead) this.opts.onContextLost?.();
   };
 
   private readonly onRestored = (): void => {
@@ -785,7 +862,9 @@ export class GLRenderer implements GameRenderer {
     this.clearRestoreTimer();
     this.restoreTimer = setTimeout(() => {
       this.restoreTimer = null;
-      if (!this.core) this.fatal();
+      // A phone may take the context of a page in the background and give it back only when the player returns.
+      if (document.hidden) this.armRestoreTimer();
+      else if (!this.core) this.fatal();
     }, RESTORE_TIMEOUT_MS);
   }
 

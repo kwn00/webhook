@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { MessageKey } from "@/client/i18n";
 import styles from "./HowToOverlay.module.css";
+import { HelpIcon } from "./icons";
 import { Modal } from "./Modal";
 import { useUi } from "./UiContext";
 
@@ -80,6 +81,21 @@ const TIPS: Tip[] = [
     ),
   },
   {
+    title: "howto.kick.t",
+    body: "howto.kick.b",
+    art: (
+      <>
+        <rect className={B} x="14" y="48" width="92" height="24" />
+        <path className={PATH} d="M8 14 Q34 48 56 43" />
+        <circle className={P} cx="56" cy="43" r="5" />
+        <circle className={A} cx="100" cy="12" r="4" />
+        <line className={R} x1="56" y1="43" x2="100" y2="12" />
+        <path className={ACC} d="M66 32 l14 -10 M74 20 l7 1 -2 7" />
+        <path className={styles.speed} d="M30 60 h14 M50 60 h22" />
+      </>
+    ),
+  },
+  {
     title: "howto.ring.t",
     body: "howto.ring.b",
     art: (
@@ -88,6 +104,19 @@ const TIPS: Tip[] = [
         <path className={styles.speed} d="M14 30 h22 M10 38 h28 M16 46 h20" />
         <circle className={P} cx="64" cy="36" r="5" />
         <path className={ACC} d="M84 36 h24 M100 28 l8 8 -8 8" />
+      </>
+    ),
+  },
+  {
+    title: "howto.glow.t",
+    body: "howto.glow.b",
+    art: (
+      <>
+        <rect className={B} x="34" y="12" width="66" height="22" rx="2" />
+        <path className={styles.ring} d="M34 36 H100" />
+        <line className={R} x1="70" y1="36" x2="38" y2="62" />
+        <circle className={P} cx="38" cy="62" r="5" />
+        <path className={PATH} d="M44 60 Q74 74 100 52" />
       </>
     ),
   },
@@ -102,6 +131,20 @@ const TIPS: Tip[] = [
         <circle className={styles.ghost} cx="64" cy="66" r="5" />
         <path className={ACC} d="M56 60 Q40 34 28 24 M24 30 l3-7 7 2" />
         <circle className={P} cx="26" cy="24" r="5" />
+      </>
+    ),
+  },
+  {
+    title: "howto.medal.t",
+    body: "howto.medal.b",
+    art: (
+      <>
+        <path className={A} d="M22 26 l11 6 v13 l-11 6 -11 -6 v-13z" />
+        <path className={R} d="M52 20 l11 6 v13 l-11 6 -11 -6 v-13z" />
+        <path className={ACC} d="M84 10 l15 9 v17 l-15 9 -15 -9 v-17z" />
+        <path className={PATH} d="M10 64 H110" />
+        <circle className={styles.ghost} cx="92" cy="60" r="5" />
+        <circle className={P} cx="74" cy="60" r="5" />
       </>
     ),
   },
@@ -130,13 +173,27 @@ const KEYS: { keys: KeyCap[]; label: MessageKey }[] = [
   { keys: ["R"], label: "howto.key.restart" },
   { keys: ["Q"], label: "howto.key.respawn" },
   { keys: ["Esc", "P"], label: "howto.key.pause" },
+  { keys: [{ msg: "howto.pad" }], label: "howto.key.pad" },
 ];
 
-export function HowToOverlay({ onClose }: { onClose(): void }) {
+/** `onCoachAgain`: bring the first-run prompts back (null while they are on anyway). */
+export function HowToOverlay({ onCoachAgain, onClose }: { onCoachAgain: (() => void) | null; onClose(): void }) {
   const { t, touch } = useUi();
   const touchNote = <p className={styles.touch}>{t("howto.touch")}</p>;
   return (
-    <Modal title={t("howto.title")} onClose={onClose} size="lg">
+    <Modal
+      title={t("howto.title")}
+      onClose={onClose}
+      size="lg"
+      footer={
+        onCoachAgain && (
+          <button type="button" className="btn btn-sm" onClick={onCoachAgain}>
+            <HelpIcon />
+            {t("howto.coachAgain")}
+          </button>
+        )
+      }
+    >
       <ul className={styles.tips}>
         {TIPS.map((tip) => (
           <li key={tip.title} className={styles.tip}>

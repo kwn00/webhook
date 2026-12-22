@@ -1,6 +1,6 @@
 import "server-only";
 import { isValidPlayerId } from "@/client/identity";
-import { isValidDayKey } from "@/game/day";
+import { FIRST_DAY, addDays, isValidDayKey, todayKey } from "@/game/day";
 import { RpcError } from "./supabase";
 
 /** Error codes returned by /api/* as `{ ok: false, error }`. */
@@ -8,6 +8,9 @@ export type ApiErrorCode =
   | "invalid_request"
   | "invalid_run"
   | "mismatch"
+  /** Another player's run, unchanged or with a few inputs changed. */
+  | "duplicate"
+  | "bad_name"
   | "day_closed"
   | "version"
   | "bad_token"
@@ -19,6 +22,8 @@ const STATUS: Record<ApiErrorCode, number> = {
   invalid_request: 400,
   invalid_run: 422,
   mismatch: 422,
+  duplicate: 422,
+  bad_name: 422,
   day_closed: 409,
   version: 409,
   bad_token: 403,
@@ -65,8 +70,10 @@ export function rpcErrorResponse(err: unknown): Response {
   return apiError("server");
 }
 
+/** A day that can have runs. Tomorrow counts: a device clock can be ahead of the server's. */
 export function parseDay(value: string | null): string | null {
-  return value !== null && isValidDayKey(value) ? value : null;
+  if (value === null || !isValidDayKey(value)) return null;
+  return value >= FIRST_DAY && value <= addDays(todayKey(), 1) ? value : null;
 }
 
 export function parsePlayer(value: string | null): string | null {
@@ -92,12 +99,23 @@ export function parsePositiveInt(value: string | null): number | null {
   return n > 0 ? n : null;
 }
 
+/** Reads a JSON request body of at most `maxBytes`; `error` is the response when that fails. */
+export async function readJsonBody(request: Request, maxBytes: number): Promise<{ body: unknown } | { error: Response }> {
+  try {
+    const text = await readBodyCapped(request, maxBytes);
+    if (text === null) return { error: apiError("invalid_request", 413) };
+    return { body: JSON.parse(text) };
+  } catch {
+    return { error: apiError("invalid_request") };
+  }
+}
+
 /**
  * Reads a request body as UTF-8 text, giving up (null) once it exceeds
  * `maxBytes`. Checks Content-Length first so oversized uploads are rejected
  * without reading them.
  */
-export async function readBodyCapped(request: Request, maxBytes: number): Promise<string | null> {
+async function readBodyCapped(request: Request, maxBytes: number): Promise<string | null> {
   const declared = request.headers.get("content-length");
   if (declared !== null && Number(declared) > maxBytes) return null;
   if (!request.body) return "";

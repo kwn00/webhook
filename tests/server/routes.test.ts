@@ -1,13 +1,15 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { planBot } from "@/game/bot";
 import { SIM_VERSION } from "@/game/constants";
-import { todayKey } from "@/game/day";
+import { addDays, todayKey } from "@/game/day";
 import { getLevel } from "@/game/generator";
 import { encodeInputs } from "@/game/replay";
 import { GET as daysGET } from "@/app/api/days/route";
 import { GET as ghostGET } from "@/app/api/ghost/route";
+import { GET as keepaliveGET } from "@/app/api/keepalive/route";
 import { GET as leaderboardGET } from "@/app/api/leaderboard/route";
 import { GET as meGET } from "@/app/api/me/route";
+import { POST as namePOST } from "@/app/api/name/route";
 import { POST as runsPOST } from "@/app/api/runs/route";
 
 // Next resolves `server-only` itself; plain Node needs a stub.
@@ -36,7 +38,19 @@ function rpcCall(): { url: string; headers: Record<string, string>; args: Record
   };
 }
 
-const get = (path: string) => new Request(`http://localhost${path}`);
+const get = (path: string, headers: Record<string, string> = {}) => new Request(`http://localhost${path}`, { headers });
+
+/** Answers RPCs by function name; anything not listed fails the test. */
+function rpcReplies(replies: Record<string, () => Response>): void {
+  fetchMock.mockImplementation(async (url) => {
+    const fn = String(url).split("/").pop()!;
+    expect(Object.keys(replies)).toContain(fn);
+    return replies[fn]();
+  });
+}
+/** Functions called and their arguments, in order. */
+const rpcCalls = () =>
+  fetchMock.mock.calls.map(([url, init]) => [String(url).split("/").pop(), JSON.parse(String(init?.body))] as const);
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -97,6 +111,25 @@ describe("GET /api/leaderboard", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("ignores `after`, which only makes the CDN miss", async () => {
+    fetchMock.mockResolvedValue(pgrst([]));
+    const res = await leaderboardGET(get(`/api/leaderboard?day=${DAY}&limit=10&after=16190-3`));
+    expect(res.status).toBe(200);
+    expect(rpcCall().args).toEqual({ p_day: DAY, p_version: SIM_VERSION, p_limit: 10 });
+  });
+
+  it("refuses days that cannot have runs without calling the database", async () => {
+    fetchMock.mockImplementation(async () => pgrst([]));
+    for (const day of ["2026-12-18", "2000-01-01", addDays(todayKey(), 2), "2999-12-31"]) {
+      expect((await leaderboardGET(get(`/api/leaderboard?day=${day}`))).status, day).toBe(400);
+      expect((await meGET(get(`/api/me?day=${day}&player=${PLAYER}`))).status, day).toBe(400);
+      expect((await ghostGET(get(`/api/ghost?day=${day}&player=${PLAYER}&t=1`))).status, day).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    // A device clock may be ahead: tomorrow is just an empty board.
+    expect((await leaderboardGET(get(`/api/leaderboard?day=${addDays(todayKey(), 1)}`))).status).toBe(200);
+  });
+
   it("sends legacy JWT keys as a bearer token too", async () => {
     vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "eyJhbGciOi.legacy.jwt");
     fetchMock.mockResolvedValue(pgrst([]));
@@ -133,6 +166,30 @@ describe("GET /api/leaderboard", () => {
   });
 });
 
+describe("read limit", () => {
+  it("is shared by every GET route that reaches the database, per client", async () => {
+    fetchMock.mockImplementation(async () => pgrst([]));
+    const from = (ip: string) => ({ "x-forwarded-for": ip });
+    const routes = (ip: string) => [
+      () => leaderboardGET(get(`/api/leaderboard?day=${DAY}&x=${Math.random()}`, from(ip))),
+      () => meGET(get(`/api/me?day=${DAY}&player=${PLAYER}`, from(ip))),
+      () => ghostGET(get(`/api/ghost?day=${DAY}&player=${PLAYER}&t=1`, from(ip))),
+      () => daysGET(get("/api/days", from(ip))),
+      () => keepaliveGET(get("/api/keepalive", from(ip))),
+    ];
+    for (let i = 0; i < 240; i++) expect((await routes("9.9.9.9")[i % 5]()).status).not.toBe(429);
+    const calls = fetchMock.mock.calls.length;
+    for (const call of routes("9.9.9.9")) {
+      const res = await call();
+      expect(res.status).toBe(429);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({ ok: false, error: "rate_limited" });
+    }
+    expect(fetchMock.mock.calls.length).toBe(calls);
+    expect((await routes("9.9.9.8")[0]()).status).toBe(200);
+  });
+});
+
 describe("GET /api/me", () => {
   it("returns the player's standing uncached", async () => {
     fetchMock.mockResolvedValue(pgrst([{ rank: 4, time_ms: 50000, finishes: 2, total: 9 }]));
@@ -166,18 +223,17 @@ describe("GET /api/ghost", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, s-maxage=31536000, immutable");
     expect(await res.json()).toEqual({ playerId: PLAYER, name: "neo", timeMs: 41234, inputs: "0,2,30,0" });
+    const call = rpcCall();
+    expect(call.url).toBe(`${SUPABASE_URL}/rest/v1/rpc/webhook_ghost_run`);
+    expect(call.args).toEqual({ p_day: DAY, p_version: SIM_VERSION, p_player: PLAYER, p_time_ms: 41234 });
   });
 
-  it("404s (uncached) when the stored best differs or is missing", async () => {
-    fetchMock.mockResolvedValueOnce(pgrst([{ name: "neo", time_ms: 40000, inputs: "0,2" }]));
-    let res = await ghostGET(get(url(41234)));
+  it("404s (uncached) when the player's best is not that run", async () => {
+    fetchMock.mockResolvedValue(pgrst([]));
+    const res = await ghostGET(get(url(41234)));
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(await res.json()).toEqual({ ok: false, error: "not_found" });
-
-    fetchMock.mockResolvedValueOnce(pgrst([]));
-    res = await ghostGET(get(url(41234)));
-    expect(res.status).toBe(404);
   });
 
   it("404s for another sim version without a database call", async () => {
@@ -223,6 +279,85 @@ describe("GET /api/days", () => {
   });
 });
 
+describe("GET /api/keepalive", () => {
+  it("runs one small query and is never cached", async () => {
+    fetchMock.mockResolvedValue(pgrst([]));
+    const res = await keepaliveGET(get("/api/keepalive"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ ok: true });
+    expect(rpcCall().args).toEqual({ p_version: SIM_VERSION, p_limit: 1 });
+  });
+
+  it("answers 503 when the database does not", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    const res = await keepaliveGET(get("/api/keepalive"));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, error: "server" });
+  });
+});
+
+/** Every POST comes from its own address, so the submit limit does not add up over the tests. */
+let client = 0;
+const post = (path: string, payload: unknown) =>
+  new Request(`http://localhost${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": `10.0.0.${client++}` },
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
+  });
+
+describe("POST /api/name", () => {
+  const body = { playerId: PLAYER, token: "cd".repeat(32), name: " Zip\u200bLine " };
+
+  it("renames with the sanitized name", async () => {
+    fetchMock.mockResolvedValue(pgrst(true));
+    const res = await namePOST(post("/api/name", { ...body, playerId: PLAYER.toUpperCase() }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ ok: true, known: true });
+    const call = rpcCall();
+    expect(call.url).toBe(`${SUPABASE_URL}/rest/v1/rpc/webhook_rename`);
+    expect(call.args).toEqual({ p_key: SERVER_KEY, p_player: PLAYER, p_token: body.token, p_name: "ZipLine" });
+  });
+
+  it("reports a player who has no run yet", async () => {
+    fetchMock.mockResolvedValue(pgrst(false));
+    expect(await (await namePOST(post("/api/name", body))).json()).toEqual({ ok: true, known: false });
+  });
+
+  it("rejects bad requests and names before touching the database", async () => {
+    const cases: [unknown, number, string][] = [
+      ["{not json", 400, "invalid_request"],
+      [[], 400, "invalid_request"],
+      [{ ...body, token: undefined }, 400, "invalid_request"],
+      [{ ...body, token: "short" }, 400, "invalid_request"],
+      [{ ...body, playerId: "me" }, 400, "invalid_request"],
+      [{ ...body, name: "x" }, 400, "invalid_request"],
+      [{ ...body, name: "n".repeat(65) }, 400, "invalid_request"],
+      [{ ...body, name: "n".repeat(4000) }, 413, "invalid_request"],
+      [{ ...body, name: "시 발" }, 422, "bad_name"],
+      [{ ...body, name: "운영자" }, 422, "bad_name"],
+    ];
+    for (const [payload, status, error] of cases) {
+      const res = await namePOST(post("/api/name", payload));
+      expect(res.status, JSON.stringify(payload).slice(0, 90)).toBe(status);
+      expect(await res.json()).toEqual({ ok: false, error });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("maps database exceptions and a missing server key", async () => {
+    for (const [message, status, error] of [["bad_token", 403, "bad_token"], ["rate_limited", 429, "rate_limited"]] as const) {
+      fetchMock.mockResolvedValueOnce(pgrst({ code: "P0001", message }, 400));
+      const res = await namePOST(post("/api/name", body));
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ ok: false, error });
+    }
+    vi.stubEnv("WEBHOOK_SERVER_KEY", "");
+    expect((await namePOST(post("/api/name", body))).status).toBe(503);
+  });
+});
+
 describe("POST /api/runs", () => {
   let body: { day: string; version: number; playerId: string; token: string; name: string; inputs: string; timeMs: number };
   let falls: number;
@@ -243,37 +378,54 @@ describe("POST /api/runs", () => {
     };
   });
 
-  const post = (payload: unknown, headers: Record<string, string> = {}) =>
-    new Request("http://localhost/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: typeof payload === "string" ? payload : JSON.stringify(payload),
-    });
+  const stored = (over: object = {}) => () => pgrst({ improved: true, best_ms: body.timeMs, rank: 2, total: 5, ...over });
+  const noRivals = () => pgrst([]);
 
   it("stores a validated run with server-derived fields", async () => {
-    fetchMock.mockResolvedValue(pgrst({ improved: true, best_ms: body.timeMs, rank: 2, total: 5 }));
-    const res = await runsPOST(post(body));
+    rpcReplies({ webhook_rivals: noRivals, webhook_submit_run: stored() });
+    const res = await runsPOST(post("/api/runs", body));
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(await res.json()).toEqual({ ok: true, timeMs: body.timeMs, improved: true, bestMs: body.timeMs, rank: 2, total: 5 });
-    const call = rpcCall();
-    expect(call.url).toBe(`${SUPABASE_URL}/rest/v1/rpc/webhook_submit_run`);
-    expect(call.args).toEqual({
-      p_key: SERVER_KEY,
-      p_day: body.day,
-      p_version: SIM_VERSION,
-      p_player: PLAYER,
-      p_token: body.token,
-      p_name: "ZipLine",
-      p_time_ms: body.timeMs,
-      p_inputs: body.inputs,
-      p_falls: falls,
-    });
+    expect(rpcCalls()).toEqual([
+      ["webhook_rivals", { p_key: SERVER_KEY, p_day: body.day, p_version: SIM_VERSION, p_player: PLAYER, p_time_ms: body.timeMs, p_limit: 20 }],
+      [
+        "webhook_submit_run",
+        {
+          p_key: SERVER_KEY,
+          p_day: body.day,
+          p_version: SIM_VERSION,
+          p_player: PLAYER,
+          p_token: body.token,
+          p_name: "ZipLine",
+          p_time_ms: body.timeMs,
+          p_inputs: body.inputs,
+          p_falls: falls,
+        },
+      ],
+    ]);
+  });
+
+  it("refuses a copy of another player's run and does not store it", async () => {
+    rpcReplies({ webhook_rivals: () => pgrst([{ player_id: "a", inputs: "0,2" }, { player_id: "b", inputs: body.inputs }]) });
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await runsPOST(post("/api/runs", body));
+    expect(res.status).toBe(422);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ ok: false, error: "duplicate" });
+    expect(log).toHaveBeenCalledWith(`[runs] ${body.day}: ${PLAYER} sent a copy of b's run`);
+    expect(rpcCalls()).toHaveLength(1);
+  });
+
+  it("does not store a run it could not compare", async () => {
+    rpcReplies({ webhook_rivals: () => pgrst({ message: "boom" }, 500) });
+    expect((await runsPOST(post("/api/runs", body))).status).toBe(502);
+    expect(rpcCalls()).toHaveLength(1);
   });
 
   it("reports a slower run as not improved", async () => {
-    fetchMock.mockResolvedValue(pgrst({ improved: false, best_ms: body.timeMs - 500, rank: 1, total: 5 }));
-    const json = await (await runsPOST(post(body))).json();
+    rpcReplies({ webhook_rivals: noRivals, webhook_submit_run: stored({ improved: false, best_ms: body.timeMs - 500, rank: 1 }) });
+    const json = await (await runsPOST(post("/api/runs", body))).json();
     expect(json).toMatchObject({ ok: true, improved: false, bestMs: body.timeMs - 500, timeMs: body.timeMs });
   });
 
@@ -284,8 +436,11 @@ describe("POST /api/runs", () => {
       ["forbidden", 502, "server"],
     ];
     for (const [message, status, error] of cases) {
-      fetchMock.mockResolvedValueOnce(pgrst({ code: "P0001", message, details: null, hint: null }, 400));
-      const res = await runsPOST(post(body));
+      rpcReplies({
+        webhook_rivals: noRivals,
+        webhook_submit_run: () => pgrst({ code: "P0001", message, details: null, hint: null }, 400),
+      });
+      const res = await runsPOST(post("/api/runs", body));
       expect(res.status, message).toBe(status);
       expect(await res.json()).toEqual({ ok: false, error });
     }
@@ -295,14 +450,16 @@ describe("POST /api/runs", () => {
     const cases: [unknown, number, string][] = [
       [{ ...body, timeMs: body.timeMs + 1 }, 422, "mismatch"],
       [{ ...body, inputs: "0,2" }, 422, "invalid_run"],
-      [{ ...body, version: SIM_VERSION + 1 }, 409, "version"],
+      // The previous release, whatever else it sends.
+      [{ ...body, version: SIM_VERSION - 1, name: "시발", inputs: "0,2" }, 409, "version"],
       [{ ...body, day: "2020-01-01" }, 409, "day_closed"],
       [{ ...body, name: "x" }, 400, "invalid_request"],
+      [{ ...body, name: "관리자" }, 422, "bad_name"],
       ["{not json", 400, "invalid_request"],
       [[], 400, "invalid_request"],
     ];
     for (const [payload, status, error] of cases) {
-      const res = await runsPOST(post(payload));
+      const res = await runsPOST(post("/api/runs", payload));
       expect(res.status, error).toBe(status);
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(await res.json()).toEqual({ ok: false, error });
@@ -313,7 +470,7 @@ describe("POST /api/runs", () => {
   it("rejects bodies over 200 KB", async () => {
     const big = JSON.stringify({ ...body, inputs: "1,0,".repeat(60_000) });
     expect(big.length).toBeGreaterThan(200 * 1024);
-    let res = await runsPOST(post(big));
+    let res = await runsPOST(post("/api/runs", big));
     expect(res.status).toBe(413);
 
     const stream = new ReadableStream<Uint8Array>({
@@ -336,7 +493,7 @@ describe("POST /api/runs", () => {
 
   it("returns 503 when the server key is not configured", async () => {
     vi.stubEnv("WEBHOOK_SERVER_KEY", "");
-    const res = await runsPOST(post(body));
+    const res = await runsPOST(post("/api/runs", body));
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ ok: false, error: "server" });
     expect(fetchMock).not.toHaveBeenCalled();

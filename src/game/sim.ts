@@ -29,15 +29,17 @@ import {
   RING_BOOST_ADD,
   RING_BOOST_MULT,
   RING_RADIUS,
+  SLICK_SLIDE_ACCEL,
+  SLICK_SLIDE_SPEED,
   STREET_Y,
   TICK_RATE,
 } from "./constants";
-import { type Level, lowerBoundX, solidsInRange } from "./level";
+import { type Level, type Solid, lowerBoundX, solidsInRange } from "./level";
 
 export const INPUT_RELEASE = 0;
 export const INPUT_PRESS = 1;
 export const INPUT_PRESS_AUTO = 2;
-/** Give up the current attempt and respawn at the last safe roof (counts as a fall). */
+/** Give up the current attempt and respawn at the last roof passed (counts as a fall). */
 export const INPUT_RESPAWN = 3;
 export type InputCode = typeof INPUT_RELEASE | typeof INPUT_PRESS | typeof INPUT_PRESS_AUTO | typeof INPUT_RESPAWN;
 
@@ -91,7 +93,7 @@ export interface SimState {
   prevX: number;
   prevY: number;
   grounded: boolean;
-  /** Standing on a floating rail/sign/billboard: no friction, you slide. */
+  /** Standing on a floating rail/sign/billboard: no friction, you slide off its right end. */
   slick: boolean;
 
   held: boolean;
@@ -113,7 +115,7 @@ export interface SimState {
   ringsUsed: Uint8Array;
   falls: number;
   respawnTimer: number;
-  /** Respawn point: last roof stood on or last checkpoint, whichever came later. */
+  /** Respawn point: the last roof touched or flown over, or the last checkpoint. It never moves back. */
   safeX: number;
   safeY: number;
 
@@ -594,10 +596,10 @@ export function autoAimDirection(level: Level, px: number, py: number): [number,
 
   const on = stand >= 0 ? level.solids[stand] : null;
   if (bestScore === -Infinity && on !== null && on.kind !== "building" && on.kind !== "tower") {
-    // Standing on a sign, billboard, rail or jib (a wide one is a respawn
-    // spot) with nothing worth hooking above: rather than a shot that catches
-    // nothing, step off toward a drone or structure ahead at or below this
-    // level (only reachable if the platform itself does not block the rope).
+    // Standing on a sign, billboard, rail or jib with nothing worth hooking
+    // above: rather than a shot that catches nothing, step off toward a drone
+    // or structure ahead at or below this level (only reachable if the platform
+    // itself does not block the rope; else the player slides off its end).
     for (let i = lowerBoundX(as, px); i < as.length; i++) {
       const a = as[i];
       if (a.x > px + HOOK_RANGE) break;
@@ -712,7 +714,9 @@ function applyInput(level: Level, s: SimState, ev: InputEvent): void {
   // press (manual or auto); a press while hooked re-fires.
   release(s);
   s.held = true;
-  s.autoAim = ev.code === INPUT_PRESS_AUTO || (ev.dx === 0 && ev.dy === 0);
+  // Nobody can aim from a roof they have not reappeared on yet: any press made
+  // during the respawn freeze becomes a held auto-aim, which fires as it ends.
+  s.autoAim = ev.code === INPUT_PRESS_AUTO || (ev.dx === 0 && ev.dy === 0) || s.respawnTimer > 0;
   if (s.respawnTimer > 0 || (s.autoAim && s.missCooldown > 0)) {
     s.refireTimer = 0;
     return;
@@ -728,6 +732,43 @@ function applyInput(level: Level, s: SimState, ev: InputEvent): void {
   }
   emit(s, "fire", s.x, s.y, s.x + ux * HOOK_RANGE, s.y + uy * HOOK_RANGE);
   fire(level, s, ux, uy);
+}
+
+// --------------------------------------------------------- respawn point
+
+const safeScratch: number[] = [];
+
+/** Respawn spots keep this much runway before the far edge of a wide roof. */
+const SAFE_RUNWAY = 160;
+
+/** The furthest spot of roof `b` to respawn on. */
+function runwayX(b: Solid): number {
+  return b.x + b.w - (b.w > 300 ? SAFE_RUNWAY : b.w * 0.5);
+}
+
+/** Is `b` a roof to respawn on? Floating tops never are: a player standing there slides off. */
+function isSafeRoof(b: Solid): boolean {
+  return b.w >= 80 && (b.kind === "building" || b.kind === "tower");
+}
+
+/**
+ * Move the respawn point to roof `b`, at x or as far as its runway allows.
+ * Never back, and never to a spot where another solid is in the way.
+ */
+function advanceSafe(level: Level, s: SimState, b: Solid, x: number): void {
+  const R = PLAYER_RADIUS;
+  const end = runwayX(b);
+  let sx = x < end ? x : end;
+  if (sx < b.x + 30) sx = b.x + 30;
+  if (sx <= s.safeX) return;
+  const y = b.y - R;
+  const list = solidsInRange(level, sx - R, sx + R, safeScratch);
+  for (let i = 0; i < list.length; i++) {
+    const o = level.solids[list[i]];
+    if (sx + R > o.x && sx - R < o.x + o.w && y + R > o.y && y - R < o.y + o.h) return;
+  }
+  s.safeX = sx;
+  s.safeY = y;
 }
 
 // -------------------------------------------------------------- collision
@@ -771,16 +812,7 @@ function collide(level: Level, s: SimState): void {
       }
       s.grounded = true;
       s.slick = b.kind !== "building" && b.kind !== "tower";
-      // Only real roofs become respawn spots: floating tops can strand a standing player.
-      if (b.w >= 80 && !s.slick) {
-        // Respawn spot: where we stand, but keep a runway before the roof edge.
-        let sx = s.x;
-        const maxX = b.x + b.w - (b.w > 300 ? 160 : b.w * 0.5);
-        if (sx > maxX) sx = maxX;
-        if (sx < b.x + 30) sx = b.x + 30;
-        s.safeX = sx;
-        s.safeY = b.y - R;
-      }
+      if (isSafeRoof(b)) advanceSafe(level, s, b, s.x);
     } else if (side === 1) {
       s.y = b.y + b.h + R;
       if (s.vy < 0) s.vy = 0;
@@ -884,7 +916,13 @@ export function step(level: Level, s: SimState, inputs: readonly InputEvent[] | 
     s.vx *= k;
     s.vy *= k;
   }
-  if (s.grounded && !s.slick) s.vx *= GROUND_FRICTION_PER_TICK;
+  if (s.grounded) {
+    if (!s.slick) s.vx *= GROUND_FRICTION_PER_TICK;
+    else if (!s.hooked && s.vx < SLICK_SLIDE_SPEED) {
+      const v = s.vx + SLICK_SLIDE_ACCEL * DT;
+      s.vx = v < SLICK_SLIDE_SPEED ? v : SLICK_SLIDE_SPEED;
+    }
+  }
 
   // Reel in
   let oldLen = 0;
@@ -941,6 +979,14 @@ export function step(level: Level, s: SimState, inputs: readonly InputEvent[] | 
       s.x = s.hookX + nx * s.ropeLen;
       s.y = s.hookY + ny * s.ropeLen;
       collide(level, s);
+      if (s.ledge < 0) {
+        // Something holds the player back: the rope stops reeling in, or it
+        // would pull harder every tick until they pop through to the other side.
+        const bx = s.x - s.hookX;
+        const by = s.y - s.hookY;
+        const left = Math.sqrt(bx * bx + by * by);
+        if (left > s.ropeLen + 1) s.ropeLen = left;
+      }
     }
   }
 
@@ -975,6 +1021,17 @@ export function step(level: Level, s: SimState, inputs: readonly InputEvent[] | 
         sp = ns;
       }
       emit(s, "ring", g.x, g.y, 0, 0, sp / MAX_SPEED, i);
+    }
+  }
+
+  // Roofs flown over count as reached: a fall costs what was missed, not every
+  // roof the player was good enough not to touch. (One bucket is enough: a tick
+  // moves the player less than any runway is long.)
+  const near = level.buckets[Math.floor((s.x - level.bucketMinX) / level.bucketSize)];
+  if (near && s.x > s.safeX) {
+    for (let i = 0; i < near.length; i++) {
+      const b = level.solids[near[i]];
+      if (s.x >= runwayX(b) && isSafeRoof(b)) advanceSafe(level, s, b, s.x);
     }
   }
 

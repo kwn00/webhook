@@ -10,7 +10,8 @@ export interface Ui {
   t(key: MessageKey, params?: MessageParams): string;
   /** UI click blip (respects sfx settings inside the audio engine). */
   click(): void;
-  toast(message: string, kind?: ToastKind): void;
+  /** `ms`: how long it stays (default about 3.6 s). */
+  toast(message: string, kind?: ToastKind, ms?: number): void;
   /** Coarse pointer (phones/tablets): picks touch copy and layouts. */
   touch: boolean;
 }

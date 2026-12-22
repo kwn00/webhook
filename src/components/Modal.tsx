@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useEffectEvent, useId, useRef } from "react";
 import { CloseIcon } from "./icons";
 import styles from "./Modal.module.css";
 import { useUi } from "./UiContext";
@@ -48,13 +48,21 @@ export function Modal({ title, onClose, children, footer, headerExtra, size = "m
     };
   }, [initialFocus]);
 
+  // On the window: when the focused button is disabled or removed the focus falls out of the panel.
+  // Stopping the event keeps the key press from also reaching whatever is underneath once this is closed.
+  const onEscape = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if (e.key !== "Escape" || !onClose) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    onClose();
+  });
+  useEffect(() => {
+    const listener = (e: globalThis.KeyboardEvent) => onEscape(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape" && onClose) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      return;
-    }
     if (e.key !== "Tab") return;
     const panel = panelRef.current;
     if (!panel) return;

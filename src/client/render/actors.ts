@@ -3,6 +3,7 @@
  */
 import { HOOK_RANGE, MAX_SPEED, PLAYER_RADIUS } from "@/game/constants";
 import type { AimView, GhostView, PlayerView, Quality, RenderFrame } from "../types";
+import { teleported } from "./motion";
 import { font } from "./text";
 import type { Theme } from "./theme";
 import type { View } from "./view";
@@ -32,12 +33,11 @@ class Trail {
     this.ys = new Float32Array(cap);
   }
 
-  push(x: number, y: number): void {
+  /** `dt`: seconds since the last point. */
+  push(x: number, y: number, dt: number): void {
     if (this.count > 0) {
       const i = (this.head - 1 + this.cap) % this.cap;
-      const dx = x - this.xs[i];
-      const dy = y - this.ys[i];
-      if (dx * dx + dy * dy > 500 * 500) this.count = 0;
+      if (teleported(x - this.xs[i], y - this.ys[i], dt)) this.count = 0;
     }
     this.xs[this.head] = x;
     this.ys[this.head] = y;
@@ -115,13 +115,14 @@ export class Actors {
     if (!th) return;
     this.frameNo++;
     const p = frame.player;
-    if (!p.respawning) this.trail.push(p.x, p.y);
+    if (!p.respawning) this.trail.push(p.x, p.y, frame.dt);
     this.drawGhosts(v, frame);
-    if (frame.aim && !p.respawning && frame.phase !== "finished") this.drawAim(v, frame.aim, p, frame.t, th);
+    if (frame.aim && !p.respawning && !p.finished) this.drawAim(v, frame.aim, p, frame.t, th);
     if (p.respawning) return;
     this.drawRope(v, p, frame.t, th);
     this.drawPlayer(v, p, frame.t, th, quality);
-    if (frame.phase === "ready") this.drawReady(v, p, frame.t, th);
+    // Not under a demo run on the title.
+    if (frame.phase === "ready" && p.grounded && p.speed < 1) this.drawReady(v, p, frame.t, th);
   }
 
   /** Ghost name tags in screen space (call with the screen transform). */
@@ -182,7 +183,7 @@ export class Actors {
         tr = new Trail(GHOST_TRAIL_LEN);
         this.ghostTrails.set(gh.id, tr);
       }
-      tr.push(gh.x, gh.y);
+      tr.push(gh.x, gh.y, frame.dt);
       tr.lastSeen = this.frameNo;
       if (gh.alpha <= 0.02 || !v.overlaps(gh.x - 300, gh.y - 300, 600, 600, 0)) continue;
       this.drawGhost(v, gh, tr);

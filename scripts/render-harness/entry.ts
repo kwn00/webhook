@@ -207,6 +207,8 @@ class Session {
   ];
   /** Set when the WebGL renderer reported a context lost for good. */
   fatal = false;
+  /** The run is shown as a demo on the title: the hero flies while the phase says "ready". */
+  demo = false;
   /** The frame last handed to the renderer by a screenshot path (`probe`). */
   private last: RenderFrame | null = null;
 
@@ -277,6 +279,8 @@ class Session {
   /** Same quality + DPR handling as Game.setSettings / Game.resize. */
   setQuality(q: Quality): void {
     this.renderer.setQuality(q);
+    // Picking a quality brings the 3D city; `--flat` stays with the 2D one.
+    if (this.config.flat) this.renderer.simplify?.();
     this.renderer.resize(this.cssW, this.cssH, gameDpr(this.dpr, q));
   }
 
@@ -284,6 +288,14 @@ class Session {
   async settled(): Promise<void> {
     const gl = this.gl;
     for (let i = 0; gl && !gl.settled && i < 600; i++) await new Promise((done) => setTimeout(done, 50));
+  }
+
+  /** What a restart gives the renderer the time for: frames outside of a run, in which it swaps assets in. */
+  private async between(f: RenderFrame): Promise<void> {
+    const idle: RenderFrame = { ...f, phase: "ready" };
+    this.renderer.render(idle);
+    await this.settled();
+    this.renderer.render(idle);
   }
 
   /** Advance one rendered frame (2 sim ticks), feeding fx to the renderer. */
@@ -356,7 +368,7 @@ class Session {
       ghosts: this.ghosts,
       ringsUsed: this.ringsUsed,
       checkpoint: s.checkpoint,
-      phase: s.finished ? "finished" : s.tick === 0 ? "ready" : "running",
+      phase: s.finished ? "finished" : s.tick === 0 || this.demo ? "ready" : "running",
     };
   }
 
@@ -768,7 +780,7 @@ class Session {
    * Everything a session does to a renderer besides drawing frames, in a row,
    * on the full scene: quality switches, a resize storm, resolution-scale
    * changes, level changes there and back, the three phases, a real fall and
-   * respawn, and a long run. After each step: nothing logged, the picture is
+   * respawn, the 2D city and back, and a long run. After each step: nothing logged, the picture is
    * back (mean level of the canvas against the first frame) and GPU memory is
    * where it was.
    */
@@ -806,7 +818,7 @@ class Session {
     };
     draw(2);
     const lv0 = level();
-    const mem0 = mem();
+    let mem0 = mem();
     note("baseline", lv0 > 1, `mean level ${lv0.toFixed(1)}, ${memText(mem0)}${logged()}`);
 
     // Quality: high -> low -> high, three times over, a few frames each.
@@ -814,6 +826,7 @@ class Session {
     let memLow: [number, number] = [0, 0];
     for (let i = 0; i < 6; i++) {
       this.setQuality(i % 2 === 0 ? "low" : "high");
+      if (i % 2 === 1) await this.between(base);
       draw(3);
       if (i === 0) {
         lvLow = level();
@@ -823,6 +836,30 @@ class Session {
     let lv = level();
     let e = logged();
     note("quality high->low->high x3", !e && close(lv, lv0) && close(lvLow, lv0, 0.3) && same(mem(), mem0), `level low ${lvLow.toFixed(1)}, back on high ${lv.toFixed(1)}; low ${memText(memLow)}; high again ${memText(mem())}${e}`);
+
+    // The step to the 2D city and back: as the game takes it (simplify, then the quality to use), then a quality picked by the player, once per tier.
+    if (gl && gl.caps?.hdr && !this.config.flat) {
+      let lvFlat = 0;
+      let memFlat: [number, number] = [0, 0];
+      const back: string[] = [];
+      for (const q of ["low", "high"] as const) {
+        gl.simplify();
+        this.setQuality("low");
+        await this.between(base);
+        draw(3);
+        lvFlat = level();
+        memFlat = mem();
+        this.setQuality(q);
+        await this.between(base);
+        draw(3);
+        back.push(`${q} ${level().toFixed(1)}, ${memText(mem())}`);
+      }
+      lv = level();
+      e = logged();
+      // (The shared sprite atlas grew for the 2D city and does not shrink.)
+      note("2D city and back, picked low then high", !e && lvFlat > 1 && memFlat[0] < 40 && close(lv, lv0) && mem()[0] - mem0[0] < 11, `2D level ${lvFlat.toFixed(1)}, ${memText(memFlat)}; back on ${back.join("; ")}${e}`);
+      mem0 = mem();
+    }
 
     // Resize storm: degenerate, huge, portrait and ordinary sizes, back and forth, a frame each.
     const sizes: [number, number, number][] = [
@@ -1037,6 +1074,9 @@ const harness = {
   },
   splash(): void {
     current().splash();
+  },
+  demo(on: boolean): void {
+    current().demo = on;
   },
   ready(title: boolean): void {
     current().ready(title);

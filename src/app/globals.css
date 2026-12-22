@@ -20,6 +20,7 @@
   --gold: #ffd23f;
   --silver: #d6e2ff;
   --bronze: #ff9d5c;
+  --neon: #ff5cf4;
 
   --glass: rgba(10, 8, 26, 0.62);
   --glass-strong: rgba(8, 6, 20, 0.82);
@@ -303,6 +304,52 @@ input[type="text"] {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ---------------------------------------------------------------- medals */
+
+[data-medal="bronze"] {
+  --medal: var(--bronze);
+}
+
+[data-medal="silver"] {
+  --medal: var(--silver);
+}
+
+[data-medal="gold"] {
+  --medal: var(--gold);
+}
+
+[data-medal="neon"] {
+  --medal: var(--neon);
+}
+
+.medal {
+  flex: none;
+}
+
+.medal path {
+  fill: none;
+  stroke: var(--medal);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.medal path:last-child {
+  stroke: none;
+  fill: color-mix(in srgb, var(--medal) 55%, transparent);
+}
+
+.medal[data-filled] {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--medal) 75%, transparent));
+}
+
+.medal[data-filled] path:first-child {
+  fill: var(--medal);
+}
+
+.medal[data-filled] path:last-child {
+  fill: rgba(10, 5, 24, 0.82);
 }
 
 /* ---------------------------------------------------------------- form controls */

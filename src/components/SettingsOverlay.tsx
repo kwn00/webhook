@@ -70,7 +70,7 @@ export function SettingsOverlay({ settings, onChange, name, onEditName, onClose 
 
         <section className={styles.section}>
           <h3>{t("settings.display")}</h3>
-          <Row label={t("settings.quality")}>
+          <Row label={t("settings.quality")} hint={t("settings.qualityHint")}>
             <Segmented<Quality>
               label={t("settings.quality")}
               options={[

@@ -24,11 +24,11 @@ const SFX_MIN_GAP = 0.03;
 const HOVER_MIN_GAP = 0.06;
 /** unlock() stops waiting for AudioContext.resume() after this (ms). */
 const RESUME_TIMEOUT_MS = 400;
+/** A UI sound asked for while the context is starting up is still worth playing this much later (ms). */
+const UI_WAIT_MS = 300;
 const SCHEDULER_MS = 25;
-/** Music is scheduled this far ahead of the audio clock (s). */
-const LOOKAHEAD = 0.12;
-/** The scheduler resyncs instead of catching up when it falls further behind (s). */
-const MAX_LAG = 0.2;
+/** Music is scheduled this far ahead of the audio clock (s): longer than the page stalls on a slow device or a restart. */
+const LOOKAHEAD = 0.4;
 const NOISE_SECONDS = 2;
 /** Exponential ramps cannot reach 0. */
 const SILENT = 0.0001;
@@ -392,8 +392,8 @@ class Music {
     this.timer = null;
     const t = this.synth.ctx.currentTime;
     const g = this.out.gain;
+    // (The fade starts from wherever the gain is; not every browser would tell us in `value`.)
     g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
     g.setTargetAtTime(0, t, 0.08);
     this.lfo.onended = () => {
       for (const n of this.persistent) n.disconnect();
@@ -403,7 +403,8 @@ class Music {
 
   private readonly tick = (): void => {
     const now = this.synth.ctx.currentTime;
-    if (now - this.nextTime > MAX_LAG) this.nextTime = now + 0.02;
+    // The page stalled for longer than we look ahead: carry on from here, do not fire the missed notes all at once.
+    if (this.nextTime < now) this.nextTime = now + 0.02;
     while (this.nextTime < now + LOOKAHEAD) {
       if (this.audible()) this.schedule(this.step, this.nextTime);
       this.step++;
@@ -582,15 +583,22 @@ export class AudioEngine {
   /** Seed requested by startMusic (kept across unlock). */
   private musicSeed: number | null = null;
   private destroyed = false;
-  /** The context was running when the page got hidden. */
+  /** The context was running (or about to) when the page got hidden. */
   private resumeOnShow = false;
+  /** resume() was called and the context may not run yet. */
+  private resuming = false;
+  /** UI sounds asked for meanwhile -> performance.now() of the request. */
+  private readonly waiting = new Map<UiSound, number>();
   /** Seeded variation for sfx pitch and noise offsets (cosmetic only). */
   private readonly rng = new Rng(0x5eeda0d1);
   private readonly lastPlayed = new Map<string, number>();
   private voiceEnds: number[] = [];
   private readonly steered: Record<SteerKey, number> = { windGain: NaN, windFreq: NaN, humGain: NaN, humFreq: NaN };
 
-  /** Creates / resumes the AudioContext. Call from a user gesture (every gesture is fine). */
+  /**
+   * Creates / resumes the AudioContext. Call from a user gesture, on every event of it: for a finger, browsers
+   * count only the end (touchend, click) as one.
+   */
   async unlock(): Promise<void> {
     if (this.destroyed || typeof window === "undefined" || !window.AudioContext) return;
     let g = this.g;
@@ -606,6 +614,7 @@ export class AudioEngine {
         return;
       }
       this.g = g;
+      g.ctx.addEventListener("statechange", this.onState);
       document.addEventListener("visibilitychange", this.onVisibility);
       this.applySettings();
       if (this.musicSeed !== null) this.startMusic(this.musicSeed);
@@ -613,7 +622,7 @@ export class AudioEngine {
     if (g.ctx.state !== "running" && !document.hidden) {
       this.resumeOnShow = false;
       primeOutput(g.ctx);
-      await Promise.race([g.ctx.resume().catch(() => undefined), wait(RESUME_TIMEOUT_MS)]);
+      await Promise.race([this.resume(g.ctx), wait(RESUME_TIMEOUT_MS)]);
     }
   }
 
@@ -819,7 +828,12 @@ export class AudioEngine {
     this.steer(g.humPitch.offset, "humFreq", 48 + 40 * s, 0.08);
   }
 
+  /** Asked for in the gesture that starts the audio, the sound plays as soon as the context runs. */
   ui(kind: UiSound): void {
+    if (this.resuming && this.g?.ctx.state !== "running" && kind !== "hover") {
+      this.waiting.set(kind, performance.now());
+      return;
+    }
     const key = `ui:${kind}`;
     switch (kind) {
       case "click":
@@ -911,20 +925,53 @@ export class AudioEngine {
     void g.ctx.close().catch(() => undefined);
   }
 
+  private resume(ctx: AudioContext): Promise<void> {
+    this.resuming = true;
+    return ctx.resume().catch(() => undefined);
+  }
+
+  private readonly onState = (): void => {
+    if (this.g?.ctx.state !== "running") return;
+    this.resuming = false;
+    const asked = [...this.waiting];
+    this.waiting.clear();
+    for (const [kind, at] of asked) if (performance.now() - at < UI_WAIT_MS) this.ui(kind);
+  };
+
   private readonly onVisibility = (): void => {
     const g = this.g;
     if (!g) return;
     if (document.hidden) {
-      if (g.ctx.state === "running") {
+      this.mute(g);
+      this.waiting.clear();
+      // (A resume still on its way would start the music in a hidden tab.)
+      if (g.ctx.state === "running" || this.resuming) {
         this.resumeOnShow = true;
+        this.resuming = false;
         void g.ctx.suspend().catch(() => undefined);
       }
-    } else if (this.resumeOnShow || g.ctx.state === "interrupted") {
-      // iOS reports "interrupted" (not "running") when backgrounding takes the audio session away.
+      return;
+    }
+    this.applySettings();
+    // iOS reports "interrupted" (not "running") when backgrounding takes the audio session away.
+    if (this.resumeOnShow || g.ctx.state === "interrupted") {
       this.resumeOnShow = false;
-      void g.ctx.resume().catch(() => undefined);
+      void this.resume(g.ctx);
     }
   };
+
+  /**
+   * Silence before the context is frozen: it would go on in the middle of a wave, with the wind and rope of a
+   * swing the player comes back to paused. `applySettings` and `update` bring everything back.
+   */
+  private mute(g: Graph): void {
+    const t = g.ctx.currentTime;
+    for (const { gain } of [g.master, g.windGain, g.humGain]) {
+      gain.cancelScheduledValues(t);
+      gain.setValueAtTime(0, t);
+    }
+    this.steered.windGain = this.steered.humGain = 0;
+  }
 
   private applySettings(): void {
     const g = this.g;
@@ -966,7 +1013,6 @@ export class AudioEngine {
     const p = g.duck.gain;
     const t = g.ctx.currentTime;
     p.cancelScheduledValues(t);
-    p.setValueAtTime(p.value, t);
     p.setTargetAtTime(level, t, 0.04);
     p.setTargetAtTime(1, t + hold, 0.4);
   }

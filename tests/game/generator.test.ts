@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { COURSE_LENGTH, PLAYER_RADIUS, STREET_Y } from "@/game/constants";
 import { addDays } from "@/game/day";
-import { PALETTES, generateLevel, getLevel, seedForDay } from "@/game/generator";
+import { type CourseSection, INTRO_END, PALETTES, generateLevel, getLevel, seedForDay } from "@/game/generator";
 import { type Level, type Solid, solidsInRange } from "@/game/level";
 import { Rng, hashString } from "@/game/rng";
+import { autoAimDirection, previewHook } from "@/game/sim";
 
 const FROM = "2026-12-19";
 const DAYS = Array.from({ length: 120 }, (_, i) => addDays(FROM, i));
-/** Clearance the generator keeps between anchors/rings and any solid (cleanupPass pad). */
+/** Clearance the generator keeps between anchors/rings and any solid. */
 const CLEARANCE = 40;
 const SOLID_KINDS = ["building", "billboard", "bridge", "tower", "crane", "sign"];
 const GROUNDED_KINDS = ["building", "tower"];
@@ -74,6 +75,110 @@ describe("generateLevel determinism", () => {
   });
 });
 
+describe("daily look", () => {
+  // From before the launch day, so the first real days have a day before them.
+  const looks = Array.from({ length: 200 }, (_, i) => {
+    const lv = generateLevel(addDays(FROM, i - 40));
+    return { palette: lv.palette.id, weather: lv.weather, name: lv.name.split(" ")[0] };
+  });
+
+  it("never repeats the palette or the first name of the day before, nor the weather of the two days before", () => {
+    for (let i = 1; i < looks.length; i++) {
+      expect(looks[i].palette, `day ${i}`).not.toBe(looks[i - 1].palette);
+      expect(looks[i].name, `day ${i}`).not.toBe(looks[i - 1].name);
+      if (i > 1) expect(new Set(looks.slice(i - 2, i + 1).map((l) => l.weather)).size, `day ${i}`).toBeGreaterThan(1);
+    }
+  });
+
+  it("shows every palette in every six days and keeps the weather mix", () => {
+    for (let i = 4; i + 6 <= looks.length; i += 6) expect(new Set(looks.slice(i, i + 6).map((l) => l.palette)).size).toBe(PALETTES.length);
+    const share = (w: string) => looks.filter((l) => l.weather === w).length / looks.length;
+    expect([share("clear"), share("rain"), share("fog"), share("snow")]).toEqual([0.35, 0.4, 0.15, 0.1]);
+  });
+
+  it("is defined at both ends of the calendar", () => {
+    for (const day of ["2000-01-01", "2999-12-31"]) {
+      const lv = generateLevel(day);
+      expect(PALETTES).toContain(lv.palette);
+      expect(lv.name).toMatch(/^[A-Z]+ [A-Z]+ \d{2}$/);
+      expect(["clear", "rain", "fog", "snow"]).toContain(lv.weather);
+    }
+  });
+});
+
+describe("course rhythm", () => {
+  const courses = DAYS.map((day) => {
+    const sections: CourseSection[] = [];
+    return { day, level: generateLevel(day, sections), sections };
+  });
+  const roofs = (level: Level) => level.solids.filter((s) => GROUNDED_KINDS.includes(s.kind)).sort((a, b) => a.x - b.x);
+
+  it("never places the same pattern three times in a row, and ends on a crane, a tower or a speed lane", () => {
+    for (const { day, sections } of courses) {
+      const names = sections.map((s) => s.name);
+      names.forEach((n, i) => expect(i > 1 && n === names[i - 1] && n === names[i - 2], `${day} ${n} #${i}`).toBe(false));
+      expect(["crane", "tower", "speedlane"], day).toContain(names[names.length - 1]);
+    }
+  });
+
+  it("shows most patterns every day", () => {
+    const seen = courses.map(({ sections }) => new Set(sections.map((s) => s.name)).size);
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(5);
+    expect(seen.filter((n) => n === 7).length / seen.length).toBeGreaterThan(0.75);
+  });
+
+  it("keeps speed lanes away from the opening and from standstills, with a low roof under the early ones", () => {
+    let early = 0;
+    for (const { day, level, sections } of courses) {
+      sections.forEach((s, i) => {
+        if (s.name !== "speedlane") return;
+        expect(s.x0, day).toBeGreaterThanOrEqual(COURSE_LENGTH * 0.2);
+        // The section before ends where this one starts: no checkpoint roof in between.
+        expect(s.x0, `${day} speed lane #${i} follows a standstill`).toBe(sections[i - 1].x1);
+        if (s.x0 >= COURSE_LENGTH * 0.4) return;
+        early++;
+        const inside = roofs(level).filter((b) => b.x > s.x0 + 100 && b.x + b.w < s.x1 - 300);
+        expect(inside, `${day} rescue roof`).toHaveLength(1);
+        expect(inside[0].y).toBeGreaterThanOrEqual(1270);
+      });
+    }
+    expect(early).toBeGreaterThan(5);
+  });
+
+  it("leaves no stretch longer than 4500 without a boost ring", () => {
+    for (const { day, level } of courses) {
+      const xs = [level.start.x, ...level.rings.map((g) => g.x), level.finishX];
+      for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1], `${day} from ${xs[i - 1]}`).toBeLessThanOrEqual(4500);
+    }
+  });
+
+  it("gives auto-aim a hook ahead wherever a player can stand still on a roof, up to the gate", () => {
+    let spots = 0;
+    const dead: string[] = [];
+    for (const { day, level } of courses) {
+      for (const b of roofs(level)) {
+        for (const x of [b.x + 30, b.x + b.w * 0.5, b.x + b.w - 160, b.x + b.w - 30]) {
+          const y = b.y - PLAYER_RADIUS;
+          if (x < Math.max(b.x + 30, level.start.x) || x >= level.finishX || playerOverlaps(level, x, y)) continue;
+          spots++;
+          const [ux, uy] = autoAimDirection(level, x, y);
+          const hit = previewHook(level, x, y, ux, uy);
+          if (!hit || hit.x <= x) dead.push(`${day} x=${x}`);
+        }
+      }
+    }
+    expect(spots).toBeGreaterThan(10_000);
+    expect(dead).toEqual([]);
+  });
+
+  it("opens with the gentle tutorial stretch", () => {
+    for (const { level, sections } of courses) {
+      expect(sections[0].x0).toBeGreaterThanOrEqual(INTRO_END);
+      expect(level.solids.filter((s) => s.x < INTRO_END && s.kind !== "building" && s.x + s.w < sections[0].x0)).toEqual([]);
+    }
+  });
+});
+
 describe.each(DAYS)("course invariants %s", (day) => {
   const lv = getLevel(day);
 
@@ -133,7 +238,7 @@ describe.each(DAYS)("course invariants %s", (day) => {
       expect(roofUnder(lv, c.x, c.spawnY)).toBeDefined();
     }
     expect(lv.finishX).toBeGreaterThan(lv.checkpoints[2].x);
-    expect(lv.finishX).toBeGreaterThan(COURSE_LENGTH - 700);
+    expect(lv.finishX).toBeGreaterThan(COURSE_LENGTH - 1000);
     expect(lv.finishX).toBeLessThan(COURSE_LENGTH + 2500);
   });
 

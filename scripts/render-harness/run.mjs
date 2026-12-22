@@ -13,8 +13,9 @@
  *                                   "<mark>+<ticks>", "splash" (fake fall at the lowest point),
  *                                   "zip" (forced ledge zip after the first ring), "ready" (idle on the
  *                                   start roof before the first press), "title" (the same under the
- *                                   title screen's drifting camera) or "storm" (the peak of a lightning
- *                                   strike on a rain day, at 30% of the run)
+ *                                   title screen's drifting camera), "storm" (the peak of a lightning
+ *                                   strike on a rain day, at 30% of the run) or "demo" (a run at 40% with the
+ *                                   phase "ready", as behind the title)
  *   --warm <frames>                 frames rendered before each shot (default 90; fewer = faster, colder fx)
  *   --quality high|low              screenshot quality (default high)
  *   --dpr <n>                       device pixel ratio (default 3 for sizes under 900x500, else 1);
@@ -38,7 +39,7 @@
  *   --post key=value,...            override numeric PostParams (gl/post.ts), e.g. bloomIntensity=1.2,vignette=0
  *   --context-loss [n]              lose and restore the WebGL context n times in a row (default 1), check the
  *                                   picture comes back each time
- *   --robust [day]                  quality switches, a resize storm, a level change to `day` (default: the next
+ *   --robust [day]                  quality switches, the 2D city and back, a resize storm, a level change to `day` (default: the next
  *                                   listed day) and back, the phases, a fall + respawn and a long run, checking
  *                                   for logged errors, a lost picture and GPU memory creep after each
  *   --frames <n>                    frames of the long run in --robust and of the --alloc sample (default 3000 / 1200)
@@ -205,9 +206,11 @@ try {
         const zip = name === "zip";
         const idle = name === "ready" || name === "title";
         const storm = name === "storm";
-        const ref = splash ? "low" : zip ? "ring" : storm ? "0.3" : name;
+        const demo = name === "demo";
+        const ref = splash ? "low" : zip ? "ring" : storm ? "0.3" : demo ? "0.4" : name;
         const base = idle ? 0 : ref in info.marks ? info.marks[ref] : /^[\d.]+$/.test(ref) ? Math.round(Number(ref) * info.ticks) : null;
         if (base === null) continue;
+        await page.evaluate((on) => window.harness.demo(on), demo);
         if (idle) await page.evaluate((title) => window.harness.ready(title), name === "title");
         else await page.evaluate((t) => window.harness.seek(t), base + Number(plus ?? 0));
         if (splash) await page.evaluate(() => window.harness.splash());

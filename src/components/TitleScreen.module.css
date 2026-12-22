@@ -21,6 +21,8 @@
   align-items: flex-start;
   gap: 14px;
   min-width: 0;
+  /* The logo sizes itself to this column (cqi), so it never runs into the one beside it. */
+  container-type: inline-size;
 }
 
 /* ------------------------------------------------------------------ logo */
@@ -29,7 +31,7 @@
   position: relative;
   font-family: var(--ff-display);
   font-weight: 900;
-  font-size: clamp(44px, 9vw, 120px);
+  font-size: clamp(36px, min(9vw, 14.8cqi), 120px);
   line-height: 0.95;
   letter-spacing: 0.06em;
   white-space: nowrap;
@@ -165,6 +167,11 @@
 }
 
 .archiveNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
   color: var(--c3);
@@ -181,6 +188,78 @@
 
 .play {
   min-width: 220px;
+}
+
+/* ------------------------------------------------------------------ recent cities */
+
+.cities {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.strip {
+  list-style: none;
+  display: flex;
+  gap: 5px;
+}
+
+.city {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 40px;
+  height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: rgba(8, 6, 20, 0.55);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg-faint);
+  transition: border-color 0.18s ease;
+}
+
+.city svg {
+  font-size: 18px;
+}
+
+.city[data-done] {
+  color: var(--fg);
+}
+
+.city[data-today] {
+  border-color: color-mix(in srgb, var(--c3) 75%, transparent);
+}
+
+.city[aria-current] {
+  background: color-mix(in srgb, var(--c1) 26%, rgba(8, 6, 20, 0.6));
+}
+
+@media (hover: hover) {
+  .city:hover {
+    border-color: var(--c1);
+  }
+}
+
+.cityDot {
+  width: 12px;
+  height: 12px;
+  margin: 3px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+}
+
+.city[data-done] .cityDot {
+  border-color: var(--c1);
+}
+
+.streak {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c3);
 }
 
 .pressHint {
@@ -212,7 +291,8 @@
   grid-template-columns: 1fr auto;
   grid-template-areas:
     "label label"
-    "time rank";
+    "time rank"
+    "medals medals";
   align-items: baseline;
   gap: 2px 12px;
   padding: 12px 16px;
@@ -226,6 +306,7 @@
   grid-area: time;
   font-size: 28px;
   font-weight: 700;
+  white-space: nowrap;
   color: #fff;
   text-shadow: 0 0 14px color-mix(in srgb, var(--c1) 60%, transparent);
 }
@@ -236,6 +317,89 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--c3);
+}
+
+.medals {
+  grid-area: medals;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 6px;
+}
+
+.goal {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg-faint);
+}
+
+.goal svg {
+  font-size: 17px;
+}
+
+.goal[data-earned] {
+  border-color: color-mix(in srgb, var(--medal) 60%, transparent);
+  background: color-mix(in srgb, var(--medal) 14%, transparent);
+  color: var(--fg);
+}
+
+.goal[data-next] {
+  border-color: var(--medal);
+  color: var(--fg);
+  animation: nextGoal 2.4s ease-in-out infinite;
+}
+
+@media (hover: hover) {
+  .goal:hover {
+    border-color: var(--medal);
+    color: var(--fg);
+  }
+}
+
+@media (pointer: coarse) {
+  .goal::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+}
+
+.challenge {
+  display: grid;
+  gap: 2px;
+  padding: 12px 16px;
+  border-color: #ff5c7a;
+  box-shadow: 0 0 26px rgba(255, 92, 122, 0.35);
+}
+
+.challenge .label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ff8aa0;
+}
+
+.challengeTime {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 0 16px rgba(255, 92, 122, 0.8);
+}
+
+.challengeName {
+  font-weight: 600;
 }
 
 .top {
@@ -359,7 +523,7 @@
     gap: 8px;
   }
   .logo {
-    font-size: clamp(36px, 7.4vw, 64px);
+    font-size: clamp(32px, min(7.4vw, 14.8cqi), 64px);
   }
   .subtitle {
     font-size: 12px;
@@ -385,7 +549,34 @@
   .play {
     min-height: 48px;
     font-size: 17px;
-    min-width: 180px;
+    min-width: 150px;
+    padding: 0 20px;
+  }
+  .playRow {
+    gap: 12px;
+  }
+  .city {
+    width: 36px;
+    height: 44px;
+  }
+  .strip li:nth-last-child(n + 6) {
+    display: none;
+  }
+  .streak {
+    display: none;
+  }
+  .goal,
+  .medals {
+    min-height: 28px;
+  }
+  .medals {
+    margin-top: 2px;
+  }
+  .goal {
+    font-size: 12px;
+  }
+  .challengeTime {
+    font-size: 26px;
   }
   .side {
     gap: 8px;
@@ -412,20 +603,26 @@
   }
 }
 
-@media (max-width: 720px) and (orientation: portrait) {
+@media (max-width: 900px) and (orientation: portrait) {
   .root {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: center;
-    gap: 18px;
+    /* Centred with auto margins: `align-content: center` would push the top out of reach on short screens. */
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
     overflow-y: auto;
     background: linear-gradient(180deg, rgba(5, 3, 13, 0.7), rgba(5, 3, 13, 0.5) 40%, rgba(5, 3, 13, 0.85));
   }
   .hero {
     align-items: center;
+    margin-top: auto;
     text-align: center;
   }
+  .side {
+    margin-bottom: auto;
+  }
   .logo {
-    font-size: clamp(32px, 11.5vw, 72px);
+    font-size: clamp(32px, min(11.5vw, 14.8cqi), 72px);
   }
   .card {
     width: 100%;
@@ -435,8 +632,18 @@
     width: min(100%, 320px);
   }
   .playRow {
+    flex-direction: column;
     width: 100%;
-    justify-content: center;
+    gap: 12px;
+  }
+  .cities {
+    align-items: center;
+  }
+}
+
+@keyframes nextGoal {
+  50% {
+    box-shadow: 0 0 14px color-mix(in srgb, var(--medal) 60%, transparent);
   }
 }
 

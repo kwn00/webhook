@@ -5,14 +5,15 @@ import { MEDALS, computePaces, medalFor, nextPace } from "@/game/pace";
 import { decodeInputs, simulateRun } from "@/game/replay";
 
 describe("medal paces", () => {
-  // The two days in the first year on which a bot of the plain table comes out slower than the medal below it.
-  const days = [...Array.from({ length: 12 }, (_, i) => addDays("2026-12-19", i)), "2027-04-06", "2027-08-01"];
+  // The last ones are days on which a bot of the plain table is not clearly faster than the medal below it.
+  const days = [...Array.from({ length: 12 }, (_, i) => addDays("2026-12-19", i)), "2027-01-05", "2027-01-10", "2027-01-27", "2028-01-07"];
 
   it.each(days)("%s has four, each clearly faster than the one before, and each ghost runs exactly its time", (day) => {
     const level = generateLevel(day);
     const paces = computePaces(level);
     expect(paces.map((p) => p.medal)).toEqual([...MEDALS]);
-    for (let i = 1; i < paces.length; i++) expect(paces[i].timeMs).toBeLessThan(paces[i - 1].timeMs * 0.97);
+    for (let i = 1; i < paces.length; i++) expect(paces[i].timeMs).toBeLessThanOrEqual(paces[i - 1].timeMs * 0.93);
+    expect(paces[0].timeMs).toBeGreaterThanOrEqual(paces[1].timeMs * 1.2);
     for (const p of paces) {
       const events = decodeInputs(p.inputs);
       expect(events).not.toBeNull();

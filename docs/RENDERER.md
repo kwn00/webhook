@@ -6,7 +6,12 @@ about everything around it (sky, light effects, particles, weather, post) and
 about the 2D city that stands in when 3D is not available. The older
 Canvas 2D renderer (`src/client/render/canvas2d.ts` + its layer files) stays as
 the compatibility fallback. Both implement `GameRenderer`
-(`src/client/render/index.ts`); `createRenderer(canvas, opts)` picks one.
+(`src/client/render/index.ts`); `createRenderer(canvas, opts)` picks one:
+Canvas 2D also where WebGL runs on the CPU (the browser refuses
+`failIfMajorPerformanceCaveat`, or the renderer's name is SwiftShader, llvmpipe,
+Basic Render Driver...), because there even the 2D city takes 100 ms a frame in
+WebGL and 17 ms in Canvas 2D. `?renderer=gl` forces WebGL all the same, which any
+test of the game in headless Chromium needs.
 
 Rendering is purely cosmetic: nothing here may touch `src/game` or influence the
 simulation. Transient visual randomness may use `Math.random`; anything that
@@ -24,8 +29,10 @@ skyline) must be seeded from `level.seed` / `solid.style` with `Rng`.
 3. **60 fps on phones**: everything on the GPU, few draw calls, no per-frame
    allocation, bounded texture memory, graceful `low` quality tier, dynamic
    resolution via `setResolutionScale`.
-4. **Robust**: survives WebGL context loss/restore, never throws from
-   `render()`, falls back to Canvas 2D when WebGL2 is not usable.
+4. **Robust**: survives WebGL context loss/restore (`onContextLost` tells the
+   game at once, so that it can pause; `onFatal` when 4 s of a visible page did
+   not bring the context back), never throws from `render()`, falls back to
+   Canvas 2D when WebGL2 is not usable.
 
 ## Frame pipeline
 
@@ -74,6 +81,12 @@ layers/         one file (plus helpers) per layer, drawn in this order per pass:
 README.md       the core API reference (written with the core; keep it current)
 ```
 
+`backdrop`, `buildings`, `structures` and `foreground` draw the 2D city. While
+the 3D city is on screen or on its way they do not exist: `renderer.ts` runs
+their `init` and `setLevel` when the 2D city is about to be drawn (`raise2d`) and
+disposes them when the 3D one takes over (`drop2d`). That saves 24 MB, and about
+200 ms at every page load and every change of the day.
+
 Layer contract (see `frame.ts` for the exact types):
 
 ```ts
@@ -101,6 +114,10 @@ Rules for layers:
 - Respect `quality`: `low` keeps the composition but drops cost (fewer
   particles/instances, cheaper shaders, no secondary effects).
 - Never throw from `draw`; never read back from the GPU.
+- Pose and effects follow the `PlayerView`, whatever the phase: on the title a
+  recorded run plays while no run is on. A step no velocity explains
+  (`teleported` in `render/motion.ts`: respawn, restart, the loop of that run)
+  makes everything that trails behind the runner start afresh.
 
 ## Art direction
 
@@ -214,11 +231,12 @@ scene light about x2, no full-screen flash.
 | particles/instances | 100% | ~50% |
 | secondary effects (reflection, foreground, aberration, grain) | on | off |
 
-Targets: <= ~60 draw calls and <= ~1.5 ms of JS per frame on a mid phone;
-GPU texture memory under ~96 MB on desktop sizes, under ~48 MB on phones.
-Measured on the rain day (the heaviest), 844x390 @ DPR 2: 49 draw calls and
-about 0.4 ms JS on high (textures 36.5 MB + targets 14.8 MB), 40 and 0.3 ms on
-low (28.4 MB + 3.5 MB at the DPR 1 the game gives it).
+The table is about the passes around the city; the 3D city has its own in
+[RENDERER3D.md](RENDERER3D.md#quality), with the memory of the whole picture.
+With the 2D city in its place: <= ~60 draw calls and <= ~1.5 ms of JS per frame
+on a mid phone, textures under 40 MB. Measured on the rain day (the heaviest),
+844x390 @ DPR 2: 49 draw calls and about 0.4 ms JS on high (textures 36.5 MB +
+targets 14.8 MB), 40 and 0.3 ms on low (28.4 MB + 3.5 MB at DPR 1).
 
 Where a phone GPU's time goes, in texture samples per output pixel (it cannot
 be timed in the harness, see Testing): the post chain is the largest part,
@@ -240,10 +258,11 @@ headless Chromium (WebGL runs on SwiftShader there: correct pictures, but its
 timing says nothing about real GPUs — judge JS time and draw-call counts).
 Besides run fractions and event marks it has points for the moments that are
 easy to forget: `ready` (idle on the start roof), `title` (the attract
-camera), `storm` (the peak of a lightning strike), `splash`, `zip`.
+camera), `demo` (a run shown while the phase is "ready"), `storm` (the peak of a
+lightning strike), `splash`, `zip`.
 `--probe` writes where the runner, drones, rings, collision rects and the
 street are in every shot, so readability can be measured instead of argued
 (contrast of a roof line or a drone against what is behind it); `--robust`
-runs quality switches, a resize storm, level changes, the phases, a real fall
-and respawn and a long run, checking for errors, a lost picture and GPU
-memory creep. See `scripts/render-harness/README.md`.
+runs quality switches, the step to the 2D city and back, a resize storm, level
+changes, the phases, a real fall and respawn and a long run, checking for errors,
+a lost picture and GPU memory creep. See `scripts/render-harness/README.md`.

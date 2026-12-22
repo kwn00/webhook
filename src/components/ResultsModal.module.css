@@ -26,6 +26,91 @@
   animation: badge 1.6s ease-in-out infinite;
 }
 
+.medalBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--medal) 70%, transparent);
+  background: color-mix(in srgb, var(--medal) 16%, transparent);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--medal);
+}
+
+.timeRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.timeMedal {
+  font-size: clamp(34px, 5vw, 48px);
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.verdict svg {
+  flex: none;
+  font-size: 20px;
+}
+
+.goal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--medal, var(--fg));
+}
+
+.goal svg {
+  font-size: 20px;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.footer[data-guarded] {
+  pointer-events: none;
+}
+
+.again {
+  min-height: 48px;
+}
+
+.againText {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+
+.againText small {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ff-ui);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
 .time {
   font-size: clamp(44px, 8vw, 72px);
   font-weight: 800;
@@ -102,6 +187,17 @@
 
 .status[data-tone="note"] {
   color: var(--fg);
+}
+
+.status[data-tone="offer"] {
+  border-color: color-mix(in srgb, var(--c3) 55%, transparent);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.status[data-tone="offer"] svg {
+  font-size: 18px;
+  color: var(--c3);
 }
 
 .sub {
@@ -182,6 +278,10 @@
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
+  .footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 @media (max-height: 460px) {
@@ -190,6 +290,13 @@
   }
   .time {
     font-size: 44px;
+  }
+  .timeMedal {
+    font-size: 34px;
+  }
+  .goal,
+  .verdict {
+    font-size: 15px;
   }
   .status {
     padding: 6px 10px;

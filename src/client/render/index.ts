@@ -24,6 +24,10 @@ export type RendererKind = "webgl" | "canvas2d";
 export interface GameRenderer {
   readonly kind: RendererKind;
   setLevel(level: Level): void;
+  /**
+   * While the 2D city stands in for the 3D one (`flat`, `simplify`, assets that did not load) and has been drawn, any
+   * call counts as the player's own choice and brings the 3D city, at the next frame that is not part of a run.
+   */
   setQuality(q: Quality): void;
   /** CSS size of the canvas and the device pixel ratio to render at (the renderer applies its own caps). */
   resize(cssW: number, cssH: number, dpr: number): void;
@@ -42,7 +46,7 @@ export interface GameRenderer {
 
 export interface RendererOptions {
   /**
-   * "auto" (default) uses WebGL2 when it works and Canvas 2D otherwise;
+   * "auto" (default) uses WebGL2 when it works on a real GPU and Canvas 2D otherwise;
    * "webgl" / "canvas2d" force one. With "auto", the page URL can force a
    * renderer for debugging: `?renderer=gl` or `?renderer=2d`.
    */
@@ -59,7 +63,10 @@ export interface RendererOptions {
    * `onFatal` fires. Called from the context event.
    */
   onContextLost?: () => void;
-  /** WebGL only: start with the 2D city and do not download the 3D assets (data saver, a device known to be too slow). */
+  /**
+   * WebGL only: start with the 2D city and do not download the 3D assets (data saver, a device known to be too slow).
+   * `setQuality` brings the 3D city, as after `simplify`.
+   */
   flat?: boolean;
 }
 
@@ -78,23 +85,35 @@ export class RendererInitError extends Error {
   }
 }
 
+/** Rasterizers that run on the CPU: SwiftShader (Chrome without a GPU), Mesa's llvmpipe / softpipe, Windows' Basic Render Driver (WARP). */
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
+
+export function isSoftwareRenderer(name: string): boolean {
+  return SOFTWARE.test(name);
+}
+
 let probed: boolean | null = null;
 
 /**
- * Can this browser run the WebGL2 renderer? Checked once on a throwaway canvas:
- * a context, textures of at least 4096 px, and a trivial program that links.
+ * Is the WebGL2 renderer the right one for this browser? Checked once on a
+ * throwaway canvas: a context, a GPU behind it, textures of at least 4096 px,
+ * and a trivial program that links. Without a GPU even the plainest WebGL
+ * picture takes 100 ms a frame, the Canvas 2D one 17 ms.
  */
 export function webglUsable(): boolean {
   if (probed !== null) return probed;
   probed = false;
   if (typeof document === "undefined") return false;
   try {
-    const gl = document.createElement("canvas").getContext("webgl2");
+    // Refused when the browser knows that it would be slow; Chrome does not always say so, hence the look at the name.
+    const gl = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
     if (!gl) return false;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     const vs = gl.createShader(gl.VERTEX_SHADER);
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
     const prog = gl.createProgram();
-    if (vs && fs && prog && (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) >= 4096) {
+    if (vs && fs && prog && !isSoftwareRenderer(name) && (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) >= 4096) {
       gl.shaderSource(vs, "#version 300 es\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}");
       gl.shaderSource(fs, "#version 300 es\nprecision highp float;out vec4 c;void main(){c=vec4(1.0);}");
       gl.compileShader(vs);
@@ -132,7 +151,8 @@ function create2d(canvas: HTMLCanvasElement): GameRenderer {
 /**
  * Create the renderer for `canvas`. Throws `RendererInitError` (see the file
  * comment for what to do with it). In "auto" mode a browser without usable
- * WebGL2 gets the Canvas 2D renderer on the same canvas, without an error.
+ * WebGL2 (or with one that runs on the CPU) gets the Canvas 2D renderer on
+ * the same canvas, without an error.
  */
 export function createRenderer(canvas: HTMLCanvasElement, opts: RendererOptions = {}): GameRenderer {
   const asked = opts.prefer ?? "auto";

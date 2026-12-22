@@ -78,6 +78,7 @@ export interface RenderFrame {
   ringsUsed: Uint8Array;
   /** Index of last checkpoint passed (-1 = none). */
   checkpoint: number;
+  /** "loading" while a demo run is on (`Game.setDemo`): neither the start line nor a run of the player's. */
   phase: GamePhase;
 }
 

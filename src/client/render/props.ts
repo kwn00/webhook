@@ -233,7 +233,7 @@ export class Props {
     const sprite = sprites[frameIdx];
     const sw = DRONE_W;
     const sh = DRONE_H;
-    const live = !p.respawning && frame.phase !== "finished";
+    const live = !p.respawning && !p.finished;
     const vis = this.visDrones;
     const visY = this.visDroneY;
     let n = 0;

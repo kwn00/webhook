@@ -2,16 +2,27 @@
 
 import { useState } from "react";
 import { fetchLeaderboard, fetchMe, type LeaderboardEntry } from "@/client/api";
+import type { History } from "@/client/history";
 import { localeOf } from "@/client/i18n";
 import { FIRST_DAY, addDays, dayNumber } from "@/game/day";
+import { medalFor } from "@/game/pace";
 import { formatTime } from "@/game/replay";
-import { ChevronLeftIcon, ChevronRightIcon, GhostIcon } from "./icons";
+import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, GhostIcon, MedalIcon } from "./icons";
 import styles from "./LeaderboardOverlay.module.css";
 import { Modal } from "./Modal";
 import { useUi } from "./UiContext";
+import { usePaces } from "./usePaces";
 import { useRemote } from "./useRemote";
 
-const LIST_LIMIT = 50;
+const LIST_LIMIT = 100;
+
+/** Names that read the same (case, accents and invisible characters aside) get a short tag from the player id. */
+function lookalikes(entries: readonly LeaderboardEntry[]): Set<string> {
+  const key = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[\p{M}\p{Default_Ignorable_Code_Point}\s]/gu, "");
+  const count = new Map<string, number>();
+  for (const e of entries) count.set(key(e.name), (count.get(key(e.name)) ?? 0) + 1);
+  return new Set(entries.filter((e) => count.get(key(e.name))! > 1).map((e) => e.playerId));
+}
 
 interface LeaderboardOverlayProps {
   /** Newest selectable day (today, KST). */
@@ -21,13 +32,19 @@ interface LeaderboardOverlayProps {
   playerId: string;
   /** Bumped after a submission to refetch. */
   revision: number;
+  /** See `fetchLeaderboard`. */
+  boardKey: string | undefined;
+  history: History;
   showGhosts: boolean;
   /** Player ids currently raced as ghosts. */
   ghostIds: ReadonlySet<string>;
   /** Hide the toggle on the player's own row (their PB ghost already races). */
   ownGhostCovered: boolean;
   onToggleGhost(entry: LeaderboardEntry): void;
-  onPractice(day: string): void;
+  /** Watch a run of the city that is loaded. */
+  onWatch(entry: LeaderboardEntry): void;
+  /** Load the city of another day. */
+  onCity(day: string): void;
   onClose(): void;
 }
 
@@ -38,12 +55,16 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
   const [retry, setRetry] = useState(0);
   const revision = props.revision + retry;
 
-  const board = useRemote(`lb:${viewDay}`, revision, () => fetchLeaderboard(viewDay, LIST_LIMIT));
+  const board = useRemote(`lb:${viewDay}`, revision, () => fetchLeaderboard(viewDay, LIST_LIMIT, viewDay === day ? props.boardKey : undefined));
   const me = useRemote(`me:${viewDay}:${playerId}`, revision, () => fetchMe(viewDay, playerId));
 
   const entries = board.data?.entries;
   const ownInList = entries?.some((e) => e.playerId === playerId) ?? false;
-  const ghostsHere = viewDay === day && props.showGhosts;
+  const here = viewDay === day;
+  const ghostsHere = here && props.showGhosts;
+  const paces = usePaces(viewDay);
+  const twins = lookalikes(entries ?? []);
+  const ownMedal = props.history[viewDay]?.medal ?? null;
   const nf = new Intl.NumberFormat(localeOf(lang));
 
   const canPrev = viewDay > FIRST_DAY;
@@ -57,6 +78,7 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
       footer={
         <div className={styles.footer}>
           <div className={styles.own}>
+            {ownMedal && <MedalIcon medal={ownMedal} aria-hidden={false} role="img" aria-label={`${t("lb.yourMedal")}: ${t(`medal.${ownMedal}`)}`} />}
             {me.data && !ownInList && (
               <>
                 <span className={styles.ownLabel}>{t("lb.yourRank")}</span>
@@ -70,9 +92,9 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
               </>
             )}
           </div>
-          {viewDay < today && viewDay !== day && (
-            <button type="button" className="btn btn-sm" onClick={() => props.onPractice(viewDay)} title={t("lb.practiceNote")}>
-              {t("lb.practice")}
+          {!here && (
+            <button type="button" className="btn btn-sm" onClick={() => props.onCity(viewDay)} title={viewDay < today ? t("lb.practiceNote") : undefined}>
+              {t(viewDay < today ? "lb.practice" : "title.newCity")}
             </button>
           )}
         </div>
@@ -105,17 +127,27 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
             const own = e.playerId === playerId;
             const ghostOn = props.ghostIds.has(e.playerId);
             const toggleable = ghostsHere && !(own && props.ownGhostCovered);
+            const earned = medalFor(e.timeMs, paces);
             return (
-              <li key={e.playerId} className={styles.row} data-own={own || undefined}>
+              <li key={e.playerId} className={styles.row} data-own={own || undefined} data-here={here || undefined}>
                 <span className={styles.rank} data-rank={e.rank}>
                   {e.rank}
                 </span>
                 <span className={styles.name}>
                   <span className={styles.nameText}>{e.name}</span>
+                  {twins.has(e.playerId) && <span className={`mono ${styles.tag}`}>{e.playerId.slice(0, 4)}</span>}
                   {own && <span className={styles.you}>{t("lb.you")}</span>}
                 </span>
-                <span className={`mono ${styles.time}`}>{formatTime(e.timeMs)}</span>
+                <span className={`mono ${styles.time}`}>
+                  {earned ? <MedalIcon medal={earned} aria-hidden={false} role="img" aria-label={t(`medal.${earned}`)} /> : <i />}
+                  {formatTime(e.timeMs)}
+                </span>
                 <span className={styles.finishes}>{t(e.finishes === 1 ? "lb.finishes.one" : "lb.finishes", { n: nf.format(e.finishes) })}</span>
+                {here && (
+                  <button type="button" className={styles.ghostBtn} aria-label={t("lb.watch", { name: e.name })} title={t("lb.watch", { name: e.name })} onClick={() => props.onWatch(e)}>
+                    <EyeIcon />
+                  </button>
+                )}
                 {toggleable ? (
                   <button
                     type="button"
@@ -128,7 +160,7 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
                     <GhostIcon />
                   </button>
                 ) : (
-                  <span className={styles.ghostSpacer} />
+                  here && <span className={styles.ghostSpacer} />
                 )}
               </li>
             );
@@ -146,7 +178,7 @@ export function LeaderboardOverlay(props: LeaderboardOverlayProps) {
           </button>
         </div>
       ) : (
-        <div className={styles.state}>{t("lb.empty")}</div>
+        <div className={styles.state}>{t(viewDay < today ? "lb.emptyPast" : "lb.empty")}</div>
       )}
     </Modal>
   );

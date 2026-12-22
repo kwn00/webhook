@@ -103,6 +103,25 @@ describe("validateSubmission", () => {
     }
   });
 
+  it("rejects insults and names that pose as the operator", () => {
+    for (const name of ["시1발", "ㅂㅅ", "f.u.c.k", "관리자"]) {
+      expect(validateSubmission(withBody({ name }), now), name).toEqual({ ok: false, error: "bad_name" });
+    }
+    // Which name it was does not matter once the run cannot count anyway.
+    expect(validateSubmission(withBody({ name: "ㅂㅅ", day: addDays(today, -2) }), now)).toEqual({ ok: false, error: "day_closed" });
+  });
+
+  it("rejects a valid run padded with inputs that change nothing", () => {
+    const events = decodeInputs(valid.inputs)!;
+    // A second release right after a release does nothing.
+    const at = events.findIndex((e) => e.code === 0);
+    const padded = (n: number) =>
+      encodeInputs([...events.slice(0, at + 1), ...Array.from({ length: n }, () => ({ ...events[at] })), ...events.slice(at + 1)]);
+    expect(validateSubmission(withBody({ inputs: padded(50) }), now).ok).toBe(true);
+    const allowed = 100 + (30 * valid.timeMs) / 1000;
+    expect(validateSubmission(withBody({ inputs: padded(Math.ceil(allowed)) }), now)).toEqual({ ok: false, error: "invalid_run" });
+  });
+
   it("accepts Korean names and truncates long ones to 16 characters", () => {
     const ko = validateSubmission(withBody({ name: "네온 질주자" }), now);
     expect(ko.ok && ko.run.name).toBe("네온 질주자");

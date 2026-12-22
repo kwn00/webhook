@@ -8,7 +8,7 @@
  * otherwise stored ghosts stop replaying correctly.
  */
 
-export const SIM_VERSION = 2;
+export const SIM_VERSION = 3;
 
 /** Fixed simulation rate. */
 export const TICK_RATE = 120;
@@ -32,6 +32,13 @@ export const AIR_DRAG = 0.00011;
 export const MAX_SPEED = 2600;
 /** Rooftop friction: fraction of horizontal speed kept per second (applied per tick). */
 export const GROUND_FRICTION_PER_TICK = 0.985;
+/**
+ * Tops of floating structures are slick and tilt gently forward: whoever comes
+ * to rest there slides off the right end (at most this fast, units / s) instead
+ * of getting stranded.
+ */
+export const SLICK_SLIDE_SPEED = 200;
+export const SLICK_SLIDE_ACCEL = 400;
 
 // Grapple
 export const HOOK_RANGE = 640;
@@ -50,7 +57,11 @@ export const LEDGE_VAULT_DIST = 30;
 export const MANTLE = 16;
 /** Max tangential speed gain per tick from reeling (angular momentum). */
 export const MAX_REEL_GAIN_PER_TICK = 1.012;
-/** Kick toward the anchor when hooking from a standstill on a rooftop. */
+/**
+ * Kick toward the hook for a shot fired while touching a roof or a floating
+ * top, at any speed: from a standstill it gets you going, and brushing a roof
+ * in full flight and hooking again at once is a deliberate speed technique.
+ */
 export const GROUND_YANK = 640;
 /** Ticks before another shot after a miss. */
 export const MISS_COOLDOWN = 9;
@@ -63,7 +74,7 @@ export const RING_BOOST_MULT = 1.18;
 export const RING_BOOST_ADD = 140;
 
 // Falls
-/** Frozen ticks after falling before respawning at the last checkpoint. */
+/** Frozen ticks after a fall before respawning at the last roof passed. */
 export const RESPAWN_TICKS = 48;
 
 /** Max manual aim offset per axis in recorded inputs. */

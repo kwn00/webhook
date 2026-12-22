@@ -17,11 +17,13 @@
  * The program is compiled per level: what the day does not need is compiled
  * out (see sky-shader.ts), so the per-pixel cost follows the weather.
  */
+import { STREET_Y } from "@/game/constants";
 import type { Level } from "@/game/level";
 import { Blend } from "../core/context";
 import type { Program } from "../core/shader";
 import { Texture } from "../core/texture";
 import { type FrameCtx, type Layer, Pass, type RenderCtx } from "../frame";
+import { HORIZON_Z } from "../g3/city";
 import type { GLTheme } from "../theme";
 import type { Quality } from "../../../types";
 import { type V3, WHITE3 as WHITE, airOf, luma3 as luma, mix3 as mix } from "./sky-air";
@@ -341,7 +343,9 @@ export class Sky implements Layer {
     const hw = (v.cssW * 0.5) / z;
     const hh = (v.cssH * 0.5) / z;
     const ex = v.camX * SKY_FX - (v.shakeX * SKY_FX) / z;
-    const ey = REF_Y + (v.camY - REF_Y) * SKY_FY - (v.shakeY * SKY_FY) / z;
+    // In the 3D city the sky begins where its ground ends: the glow and the sun stand on that line, not behind the ground.
+    const line = f.world3 ? v.sy(f.world3.scene.cam.planeY(STREET_Y, HORIZON_Z)) / z : 0;
+    const ey = f.world3 ? HORIZON + hh - line : REF_Y + (v.camY - REF_Y) * SKY_FY - (v.shakeY * SKY_FY) / z;
     const starX = v.camX * STAR_FX * z;
     const starY = v.camY * STAR_FY * z;
 

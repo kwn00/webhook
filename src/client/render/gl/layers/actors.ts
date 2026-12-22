@@ -24,6 +24,7 @@
  */
 import { HOOK_RANGE, PLAYER_RADIUS } from "@/game/constants";
 import type { FxEvent, Quality } from "../../../types";
+import { teleported } from "../../motion";
 import { BATCH_VS } from "../core/chunks";
 import type { Program } from "../core/shader";
 import { textStyle } from "../core/text";
@@ -92,13 +93,6 @@ class Trail {
   }
 
   push(x: number, y: number): void {
-    if (this.count > 0) {
-      // A teleport (respawn, restart) starts a new trail.
-      const i = (this.head - 1 + this.cap) % this.cap;
-      const dx = x - this.xs[i];
-      const dy = y - this.ys[i];
-      if (dx * dx + dy * dy > 500 * 500) this.count = 0;
-    }
     this.xs[this.head] = x;
     this.ys[this.head] = y;
     this.head = (this.head + 1) % this.cap;
@@ -242,14 +236,11 @@ export class Actors implements Layer {
     g.visorGain = 2;
     g.trimAlpha = 0.9;
 
-    this.player.reset();
-    this.rope.reset();
-    this.trail.count = 0;
+    this.forgetMotion();
     for (let i = 0; i < MAX_GHOSTS; i++) {
       this.ghosts[i].lastSeen = -1000;
       this.ghosts[i].id = "";
     }
-    this.echoAt.fill(-10);
     this.spawnAt = this.ringAt = this.acquireAt = -10;
     this.spawnBurst = this.shatter = this.aimHit = false;
   }
@@ -277,10 +268,7 @@ export class Actors implements Layer {
       case "respawn":
         this.spawnAt = t;
         this.spawnBurst = true;
-        this.player.reset();
-        this.rope.reset();
-        this.trail.count = 0;
-        this.echoAt.fill(-10);
+        this.forgetMotion();
         break;
       case "ring":
         this.ringAt = t;
@@ -288,6 +276,14 @@ export class Actors implements Layer {
       default:
         break;
     }
+  }
+
+  /** The courier is somewhere else at once: nothing may stretch from there to here. */
+  private forgetMotion(): void {
+    this.player.reset();
+    this.rope.reset();
+    this.trail.count = 0;
+    this.echoAt.fill(-10);
   }
 
   update(f: FrameCtx): void {
@@ -311,6 +307,7 @@ export class Actors implements Layer {
       const look = aim !== null;
       const lx = aim ? (aim.hit ? aim.hx : aim.x) : 0;
       const ly = aim ? (aim.hit ? aim.hy : aim.y) : 0;
+      if (rig.live && teleported(p.x - rig.x, p.y - rig.y, dt)) this.forgetMotion();
       rig.step(dt, t, p.x, p.y, p.vx, p.vy, p.grounded, p.hooked, p.hookX, p.hookY, p.ledge, p.finished, wind, look, lx, ly);
       this.rope.update(dt, p.hooked, p.ledge, p.x, p.y, p.vx, p.vy, p.hookX, p.hookY);
       this.trail.push(p.x, p.y);
@@ -652,8 +649,8 @@ export class Actors implements Layer {
       b.glowLine(p.x, p.y - 300 * (1 - spawn) - 40, p.x, p.y + R, 30 + 50 * k, prim, 0.75 * k, 2.5);
     }
 
-    if (f.frame.phase === "ready") {
-      // Waiting for the first press: rings breathing out from the runner.
+    if (f.frame.phase === "ready" && p.grounded && p.speed < 1) {
+      // Waiting for the first press (not a demo run on the title): rings breathing out from the runner.
       b.mode(2.2, 1, 0);
       for (let k = 0; k < 2; k++) {
         const u = (t * READY_PULSE + k * 0.5) % 1;

@@ -38,7 +38,8 @@ const UNIT_GRID = 13;
 const UNIT_ATLAS = 14;
 const UNIT_ROOMS = 15;
 
-const MAT_SIZE = 512;
+/** Edge of one material square: a texel per screen pixel or better, at the zooms and pixel ratios each tier draws at. */
+const MAT_SIZE = { high: 512, low: 256 } as const;
 const SHADOW_SIZE = 2048;
 const MAX_DYNAMIC = 640;
 /** Float offsets inside the Scene3 block. */
@@ -95,8 +96,11 @@ export class Scene3 {
   private readonly block = new Float32Array(SCENE_VEC4S * 4);
   private readonly blockBuf: WebGLBuffer;
   private readonly textures: WebGLTexture[] = [];
+  /** GPU bytes of the textures and mesh streams, as counted in the stats. */
+  private bytes = 0;
   private matA: WebGLTexture | null = null;
   private matB: WebGLTexture | null = null;
+  private matSize = 0;
   private readonly env: WebGLTexture;
   private readonly atlas: WebGLTexture;
   private readonly rooms: WebGLTexture;
@@ -123,6 +127,7 @@ export class Scene3 {
     const gl = rc.gl;
     this.st = st;
     this.gl = gl;
+    this.quality = rc.quality;
     this.pack = assets.pack;
     this.lights = new Lights3(st);
     this.vbo = this.buffer(gl.ARRAY_BUFFER, this.pack.vertices);
@@ -156,7 +161,7 @@ export class Scene3 {
     if (!shadowTex || !shadowFbo) throw new Error("WebGL: cannot create the shadow map");
     this.shadowTex = shadowTex;
     this.shadowFbo = shadowFbo;
-    st.stats.textureBytes += this.pack.vertices.byteLength + this.pack.indices.byteLength + this.pack.skinVertices.byteLength + this.pack.skinIndices.byteLength;
+    this.count(this.pack.vertices.byteLength + this.pack.indices.byteLength + this.pack.skinVertices.byteLength + this.pack.skinIndices.byteLength);
   }
 
   // ------------------------------------------------------------ GPU helpers
@@ -225,10 +230,15 @@ export class Scene3 {
     return vao;
   }
 
+  private count(bytes: number): void {
+    this.bytes += bytes;
+    this.st.stats.textureBytes += bytes;
+  }
+
   private track(t: WebGLTexture | null, bytes: number): WebGLTexture {
     if (!t) throw new Error("WebGL: cannot create a texture");
     this.textures.push(t);
-    this.st.stats.textureBytes += bytes;
+    this.count(bytes);
     return t;
   }
 
@@ -284,29 +294,79 @@ export class Scene3 {
     return t;
   }
 
-  /** Unpack the material sheets (see MATERIAL_FS) into two mipmapped array textures. */
-  private bakeMaterials(sheets: readonly ImageBitmap[]): void {
+  private materialArray(unit: number, size: number): WebGLTexture {
+    const gl = this.gl;
+    const n = MATERIALS.length;
+    const t = this.track(gl.createTexture(), materialBytes(size));
+    this.st.editTarget(unit, gl.TEXTURE_2D_ARRAY, t);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, gl.RGBA8, size, size, n);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.anisotropy(gl.TEXTURE_2D_ARRAY);
+    return t;
+  }
+
+  /** Finish the two arrays (mip chains) and draw with them from now on; the ones they replace are freed. */
+  private useMaterials(a: WebGLTexture, b: WebGLTexture, size: number): void {
     const gl = this.gl;
     const st = this.st;
-    const n = MATERIALS.length;
-    const make = (unit: number): WebGLTexture => {
-      const t = this.track(gl.createTexture(), Math.round(MAT_SIZE * MAT_SIZE * 4 * n * 1.33));
-      st.editTarget(unit, gl.TEXTURE_2D_ARRAY, t);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 10, gl.RGBA8, MAT_SIZE, MAT_SIZE, n);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      this.anisotropy(gl.TEXTURE_2D_ARRAY);
+    for (const old of [this.matA, this.matB]) {
+      if (!old) continue;
+      st.unbindTexture(old);
+      gl.deleteTexture(old);
+      this.textures.splice(this.textures.indexOf(old), 1);
+      this.count(-materialBytes(this.matSize));
+    }
+    st.editTarget(UNIT_MAT_A, gl.TEXTURE_2D_ARRAY, a);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    st.editTarget(UNIT_MAT_B, gl.TEXTURE_2D_ARRAY, b);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    this.matA = a;
+    this.matB = b;
+    this.matSize = size;
+  }
+
+  /** On "high" with the half-size sheets of "low": `bakeMaterials` wants the decoded sheets again. */
+  get coarse(): boolean {
+    return this.quality === "high" && this.matSize < MAT_SIZE.high;
+  }
+
+  /** Step down to "low": the second mip level is the half-size sheet. */
+  private halveMaterials(): void {
+    const gl = this.gl;
+    const st = this.st;
+    const size = MAT_SIZE.low;
+    const fbo = gl.createFramebuffer();
+    st.bindFramebuffer(fbo, size, size);
+    const half = (unit: number, from: WebGLTexture | null): WebGLTexture => {
+      const t = this.materialArray(unit, size);
+      for (let i = 0; i < MATERIALS.length; i++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, from, 1, i);
+        gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, 0, 0, size, size);
+      }
       return t;
     };
-    const a = make(UNIT_MAT_A);
-    const b = make(UNIT_MAT_B);
+    const a = half(UNIT_MAT_A, this.matA);
+    const b = half(UNIT_MAT_B, this.matB);
+    st.bindFramebuffer(null, 1, 1);
+    gl.deleteFramebuffer(fbo);
+    this.useMaterials(a, b, size);
+  }
+
+  /** Unpack the material sheets (see MATERIAL_FS) into two mipmapped array textures, in the size the quality asks for. */
+  bakeMaterials(sheets: readonly ImageBitmap[]): void {
+    const gl = this.gl;
+    const st = this.st;
+    const size = MAT_SIZE[this.quality];
+    const a = this.materialArray(UNIT_MAT_A, size);
+    const b = this.materialArray(UNIT_MAT_B, size);
     const prog = this.rc.programs.create("g3-material", FULLSCREEN_VS, MATERIAL_FS);
     prog.sampler("uSrc", 0);
     const fbo = gl.createFramebuffer();
     st.setBlend(Blend.NONE);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < MATERIALS.length; i++) {
       const img = sheets[Math.min(i, sheets.length - 1)];
       const src = gl.createTexture();
       if (!src) throw new Error("WebGL: cannot create a texture");
@@ -317,7 +377,7 @@ export class Scene3 {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      st.bindFramebuffer(fbo, MAT_SIZE, MAT_SIZE);
+      st.bindFramebuffer(fbo, size, size);
       for (let k = 0; k < 2; k++) {
         gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, k === 0 ? a : b, 0, i);
         prog.u1f("uPart", k);
@@ -330,12 +390,7 @@ export class Scene3 {
     st.bindFramebuffer(null, 1, 1);
     if (fbo) gl.deleteFramebuffer(fbo);
     prog.dispose();
-    st.editTarget(UNIT_MAT_A, gl.TEXTURE_2D_ARRAY, a);
-    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-    st.editTarget(UNIT_MAT_B, gl.TEXTURE_2D_ARRAY, b);
-    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-    this.matA = a;
-    this.matB = b;
+    this.useMaterials(a, b, size);
   }
 
   /**
@@ -415,6 +470,7 @@ export class Scene3 {
   setQuality(q: Quality): void {
     this.quality = q;
     this.lights.setCap(q === "high" ? MAX_PER_CELL : 5);
+    if (this.matSize > MAT_SIZE[q]) this.halveMaterials();
   }
 
   // ------------------------------------------------------------ frame
@@ -642,6 +698,7 @@ export class Scene3 {
   private allocateShadow(size: number): void {
     if (this.shadowSize === size) return;
     const gl = this.gl;
+    this.st.stats.targetBytes += (size * size - this.shadowSize * this.shadowSize) * 4;
     this.shadowSize = size;
     this.st.editTarget(UNIT_SHADOW, gl.TEXTURE_2D, this.shadowTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
@@ -834,6 +891,8 @@ export class Scene3 {
     this.clearStatic();
     this.dropTarget(null);
     this.lights.dispose();
+    this.count(-this.bytes);
+    st.stats.targetBytes -= this.shadowSize * this.shadowSize * 4;
     for (const p of this.programs.values()) p.dispose();
     this.programs.clear();
     for (const t of [...this.textures, this.shadowTex]) {
@@ -850,6 +909,11 @@ export class Scene3 {
     }
     for (const b of [this.vbo, this.ebo, this.dynIbo, this.skinVbo, this.skinEbo, this.blockBuf]) if (b) gl.deleteBuffer(b);
   }
+}
+
+/** GPU bytes of one material array, mip chain included. */
+function materialBytes(size: number): number {
+  return Math.round(size * size * 4 * MATERIALS.length * 1.33);
 }
 
 /** First record in [lo, hi) whose x is >= v (records sorted by x). */

@@ -18,7 +18,7 @@ canvas, because a canvas is locked to its first context type.
 ## Run
 
 The 3D assets are served from `public/gfx` under `http://harness.test/`; `--flat`
-draws the 2D city instead. Every shot prints its draw calls and triangles.
+draws the 2D city instead (the renderer's `flat` option: no assets are loaded). Every shot prints its draw calls and triangles.
 
 ```sh
 NODE_PATH=$(npm root -g) node scripts/render-harness/run.mjs \
@@ -60,7 +60,7 @@ WebGL only:
 | `--post k=v,...` | override numeric `PostParams` (`src/client/render/gl/post.ts`), e.g. `bloomIntensity=0,vignette=0` |
 | `--context-loss [n]` | lose the context (`WEBGL_lose_context`), call the renderer while it is gone, restore it, check the picture is back and nothing was logged, `n` times in a row (default 1); also writes `<day>_<w>x<h>_restored_gl.png` |
 | `--alloc` | heap-sample 1200 steady-state frames (`--frames n` for more; CDP sampling heap profiler) and report the bytes per frame allocated under the render loop, by function |
-| `--robust [day]` | on the full scene, in a row: quality high -> low -> high three times, a resize storm (degenerate, huge, portrait sizes) and resolution-scale changes, a level change to `day` (default: the next listed day) and back three times, the phases ready / running / finished, a real fall and respawn (the bot's inputs are cut mid-air), and `--frames n` frames of play (default 3000). After each step nothing may have been logged, the picture must be back and texture / target memory where it was. Use a small viewport (`--sizes 480x270 --dpr 1`): the software GPU is slow and none of this depends on resolution |
+| `--robust [day]` | on the full scene, in a row: quality high -> low -> high three times, the 2D city (`simplify`) and back by picking "low" and "high", a resize storm (degenerate, huge, portrait sizes) and resolution-scale changes, a level change to `day` (default: the next listed day) and back three times, the phases ready / running / finished, a real fall and respawn (the bot's inputs are cut mid-air), and `--frames n` frames of play (default 3000). After each step nothing may have been logged, the picture must be back and texture / target memory where it was. Use a small viewport (`--sizes 480x270 --dpr 1`): the software GPU is slow and none of this depends on resolution |
 
 Canvas 2D only:
 
@@ -75,8 +75,10 @@ point of the run), a mark plus ticks (`finish+30`), `splash` (a fake fall at the
 lowest point; bots rarely fall), `zip` (a forced ledge zip after the first
 ring; bots never hold one), `ready` (phase "ready": the runner idle on the
 start roof before the first press), `title` (the same under the title screen's
-drifting attract camera) or `storm` (WebGL, rain days: the clock jumps to the
-next lightning strike and the shot is taken at its peak, 30% into the run).
+drifting attract camera), `storm` (WebGL, rain days: the clock jumps to the
+next lightning strike and the shot is taken at its peak, 30% into the run) or
+`demo` (40% into the run with the phase "ready", as when a recorded run plays
+behind the title).
 
 Output files are named `<day>_<w>x<h>_<point>_<gl|gl-ldr|2d>.png`, so the two
 renderers can be compared moment by moment: everything collidable must be in
@@ -136,6 +138,7 @@ image draws, globalAlpha < 1 on images and 'lighter' compositing each cost
 5-20x more per pixel. The Canvas 2D renderer is written around that (see
 `src/client/render/canvas.ts`).
 
-Useful palette/weather mixes: `2026-12-19` ice/clear, `2026-12-21` toxic/rain,
-`2026-12-22` sunset/clear, `2026-12-26` crimson/rain, `2027-01-03` synth/clear,
-`2027-01-04` toxic/fog, `2027-01-07` sunset/snow, `2026-12-20` violet/clear.
+Useful palette/weather mixes: `2026-12-19` ice/rain, `2026-12-20` synth/clear,
+`2026-12-22` crimson/fog, `2026-12-23` toxic/rain, `2026-12-25` toxic/clear,
+`2026-12-26` sunset/clear, `2026-12-28` violet/clear, `2026-12-29` ice/snow,
+`2026-12-30` synth/fog, `2027-01-04` synth/snow.

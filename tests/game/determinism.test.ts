@@ -10,7 +10,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const GAME_DIR = new URL("../../src/game/", import.meta.url);
-/** day.ts reads the wall clock to pick today's course; it never runs inside a replay. */
+/** day.ts reads the wall clock to pick today's course. The generator only uses its calendar arithmetic (Date.UTC, exact everywhere). */
 const OUTSIDE_SIM_PATH = new Set(["day.ts", "index.ts"]);
 const EXACT_MATH = new Set(["sqrt", "abs", "min", "max", "floor", "round", "ceil", "imul"]);
 /** Globals whose results depend on the host, the clock or the locale. */
