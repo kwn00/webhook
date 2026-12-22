@@ -18,7 +18,6 @@ import type { Level } from "@/game/level";
 import { InputFeeder, type Trajectory, simulateRun } from "@/game/replay";
 import { type FxEvent, type InputEvent, type SimState, createSim, raycast, step } from "@/game/sim";
 import { CameraRig } from "@/client/camera";
-import { loadGfx } from "@/client/render/gl/g3/assets";
 import { Canvas2DRenderer, type GameRenderer, GLRenderer } from "@/client/render";
 import { nextStrike } from "@/client/render/gl/layers/sky";
 import { ResolutionGovernor } from "@/client/render/governor";
@@ -136,7 +135,7 @@ const MB = 1024 * 1024;
 
 /** DPR the game hands the renderer (Game.resize). */
 function gameDpr(deviceDpr: number, q: Quality): number {
-  return Math.min(deviceDpr, q === "low" ? 1 : 2);
+  return Math.min(deviceDpr, q === "low" ? 1.5 : 2);
 }
 
 function percentile(sorted: number[], p: number): number {
@@ -279,6 +278,12 @@ class Session {
   setQuality(q: Quality): void {
     this.renderer.setQuality(q);
     this.renderer.resize(this.cssW, this.cssH, gameDpr(this.dpr, q));
+  }
+
+  /** Until the renderer has its 3D assets decoded (or given up on them); the next frame shows the 3D city. */
+  async settled(): Promise<void> {
+    const gl = this.gl;
+    for (let i = 0; gl && !gl.settled && i < 600; i++) await new Promise((done) => setTimeout(done, 50));
   }
 
   /** Advance one rendered frame (2 sim ticks), feeding fx to the renderer. */
@@ -738,6 +743,10 @@ class Session {
     ext.restoreContext();
     if (!(await restored)) return { ok: false, detail: "webglcontextrestored never fired" };
     if (textureMB() < 0) return { ok: false, detail: "renderer did not rebuild after the restore" };
+    // A few frames while the images are decoded again, then the picture has to be back.
+    this.renderer.render(f);
+    this.renderer.render(f);
+    await this.settled();
     this.renderer.render(f);
     this.renderer.render(f);
     const after = fingerprint(this.canvas);
@@ -990,8 +999,6 @@ function current(): Session {
 
 const harness = {
   async setup(day: string, cssW: number, cssH: number, dpr: number, quality: Quality, config: RendererConfig): Promise<SetupInfo> {
-    // The renderer starts from the same (cached) download, so it finds the 3D assets there on its first frame.
-    if (config.kind === "gl" && !config.flat) await loadGfx().catch(() => undefined);
     session?.renderer.destroy();
     // A canvas is locked to its first context type: every session gets a fresh one.
     const old = document.getElementById("c") as HTMLCanvasElement;
@@ -1000,6 +1007,7 @@ const harness = {
     old.replaceWith(canvas);
     session = new Session(day, canvas, cssW, cssH, dpr, config);
     session.setQuality(quality);
+    await session.settled();
     const lv = session.level;
     const gl = session.gl;
     const px = session.renderer.pixelSize;

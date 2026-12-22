@@ -19,6 +19,10 @@ import type { Scene3 } from "./scene";
 const RAIL_H = 9;
 const RING_COLLAPSE = 0.45;
 const CRANE_PAINT = 0xffb524;
+const CRANE_Z = -52;
+/** The gates stand behind the lane, so that neither the courier nor a drone disappears behind them. */
+const GATE_Z = -42;
+const FINISH_Z = -80;
 
 function flash(t: number, at: number, span: number): number {
   const u = (t - at) / span;
@@ -35,11 +39,14 @@ function mast(b: StaticBuilder, x: number, z: number, top: number, s = 1, tint =
 }
 
 function rail(b: StaticBuilder, x: number, bottom: number, w: number): void {
-  const n = Math.max(1, Math.round(w / 100));
-  const sx = w / n / 100;
-  for (let i = 0; i < n; i++) b.put("hook_rail", x + (i + 0.5) * (w / n), bottom, 0, { sx });
-  b.put("hook_rail_end", x, bottom, 0);
-  b.put("hook_rail_end", x + w, bottom, 0, { yaw: Math.PI });
+  // The end caps lie inside the rect: what glows can be hooked.
+  const cap = 10.4;
+  const len = w - 2 * cap;
+  const n = Math.max(1, Math.round(len / 100));
+  const sx = len / n / 100;
+  for (let i = 0; i < n; i++) b.put("hook_rail", x + cap + (i + 0.5) * (len / n), bottom, 0, { sx });
+  b.put("hook_rail_end", x + cap, bottom, 0);
+  b.put("hook_rail_end", x + w - cap, bottom, 0, { yaw: Math.PI });
 }
 
 export function buildStructures(level: Level, theme: GLTheme, pack: MeshPack, lights: LightSet): StaticBuilder {
@@ -100,13 +107,14 @@ export function buildStructures(level: Level, theme: GLTheme, pack: MeshPack, li
       const sx = s.w / n / 100;
       for (let i = 0; i < n; i++) b.put("crane_jib", s.x + (i + 0.5) * (s.w / n), bottom, 0, { sx, sy: s.h / 22 });
       const mx = s.x + 150;
-      mast(b, mx, -52, bottom + 6, 1.1, CRANE_PAINT);
-      b.put("crane_cab", mx, bottom, -52);
-      b.put("crane_head", mx, s.y, -6);
-      b.put("crane_weight", s.x + 38, bottom + 1, -24);
-      cable(b, mx - 14.8, s.y - 105.4, s.x + 40, s.y - 18, -6);
-      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.55, s.y - 24, -6);
-      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.9, s.y - 24, -6);
+      // Everything but the jib stands behind the lane: the courier walks and swings in front of it.
+      mast(b, mx, CRANE_Z, bottom + 6, 1.1, CRANE_PAINT);
+      b.put("crane_cab", mx, bottom, CRANE_Z);
+      b.put("crane_head", mx, s.y, CRANE_Z);
+      b.put("crane_weight", s.x + 38, s.y + 4, -46);
+      cable(b, mx - 14.8, s.y - 105.4, s.x + 40, s.y - 18, CRANE_Z);
+      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.55, s.y - 24, CRANE_Z);
+      cable(b, mx + 14.8, s.y - 105.4, s.x + s.w * 0.9, s.y - 24, CRANE_Z);
       const bx = s.x + s.w * 0.72;
       cable(b, bx, s.y, bx, s.y + 150, -34);
       b.put("crane_block", bx, s.y + 150, -34);
@@ -115,11 +123,11 @@ export function buildStructures(level: Level, theme: GLTheme, pack: MeshPack, li
   // Checkpoints and the finish line are static; only their glow moves.
   for (const c of level.checkpoints) {
     const y = c.spawnY + PLAYER_RADIUS;
-    b.put("gate", c.x, y, 0);
+    b.put("gate", c.x, y, GATE_Z);
     lights.add(c.x, y - 230, 20, c.x, y - 20, 20, 260, theme.accent, 1.1);
   }
   const roof = finishRoof(level);
-  b.put("finish_tower", level.finishX, roof, 0, { tintA: 0.06, seed: 0.4 });
+  b.put("finish_tower", level.finishX, roof, FINISH_Z, { tintA: 0.06, seed: 0.4 });
   lights.add(level.finishX - 80, roof - 400, 40, level.finishX + 80, roof - 400, 40, 420, theme.accent, 1.8);
   return b;
 }
@@ -142,13 +150,12 @@ export function finishRoof(level: Level): number {
   return Number.isFinite(best) ? best : level.start.y + PLAYER_RADIUS + 1;
 }
 
-/** Drones, rings and the monorail train: posed every frame. */
+/** Drones and rings: posed every frame. */
 export class CourseActors {
   private drone = -1;
   private rotor = -1;
   private ring = -1;
   private ringCore = -1;
-  private train = -1;
   private rotorAt: [number, number, number][] = [];
   private hookIdx = -1;
   private lastHook = -1;
@@ -163,7 +170,6 @@ export class CourseActors {
     this.rotor = p.find("drone_rotor");
     this.ring = p.find("ring");
     this.ringCore = p.find("ring_core");
-    this.train = p.find("train");
     if (this.drone >= 0) this.rotorAt = (p.info(this.drone).data?.rotor_at as [number, number, number][] | undefined) ?? [];
   }
 
@@ -256,25 +262,12 @@ export class CourseActors {
       const gone = at === at;
       const u = gone ? Math.min(1, (t - at) / RING_COLLAPSE) : 0;
       const spin = t * (0.5 + 6 * (gone ? 1 - u : 0)) + i;
-      // Turned towards the viewer enough to read as a hoop, spinning about its own axis.
-      const yaw = 0.62;
+      // Turned towards the viewer until the opening looks as wide as the circle that triggers it.
+      const yaw = 1.2;
       this.hoop(this.ring, r.x, r.y, yaw, spin, gone ? 0.25 + 1.6 * (1 - u) : 1, th.accent.hex, 1);
       if (!gone) this.hoop(this.ringCore, r.x, r.y, yaw, -spin * 0.6, 0.9 + 0.1 * Math.sin(t * 3.1 + i * 1.9), th.accent.hex, 1);
       else if (u < 1) this.hoop(this.ringCore, r.x, r.y, yaw, spin, 2.4 * (1 - u), th.accent.hex, 1 + u * 0.7);
       sc.lights.point(r.x, r.y, 30, 260, th.accent, gone ? 0.15 + 2.4 * (1 - u) : 1.1);
-    }
-
-    if (this.train >= 0) {
-      for (const s of level.solids) {
-        if (s.kind !== "bridge" || s.x > max + 200 || s.x + s.w < min - 200 || s.y < top - 60 || s.y > bottom + 60) continue;
-        // A shuttle that glides from one end of the line to the other and waits there.
-        const span = s.w - 260;
-        if (span < 100) continue;
-        const u = (t * 0.045 + s.style * 0.001) % 2;
-        const v = u < 1 ? u : 2 - u;
-        const e = v * v * (3 - 2 * v);
-        sc.instance(this.train, s.x + 130 + span * e, s.y, 0, 1, 0, 0, 0, th.accent.hex, 1);
-      }
     }
   }
 

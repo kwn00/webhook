@@ -1,4 +1,4 @@
-"""Gameplay props, part 5: the monorail (guideway beam, piers, train)."""
+"""Gameplay props, part 5: the monorail (guideway beam, piers)."""
 import math
 
 import numpy as np
@@ -99,76 +99,7 @@ def _hull(t, x, h):
     return (x, cy + s * r, c * r)
 
 
-def train():
-    """230 long car, origin bottom centre (the beam's top). Headlights at +x, tail lights at -x."""
-    m = Prop("train", wear=0.18, seed=34)
-    white, dark, band, frame_ = panel((0.86, 0.87, 0.88)), panel(DARK), plastic((0.12, 0.13, 0.16)), panel(MID)
-    # Inner hull, dark: shows in the seams and behind the glass.
-    m.shell(lambda x, t, h: _hull(t, x, h - 1.6), (-L + 1.5, L - 1.5), (0, 360), 22, 24, 0, 0.2, band, skip="uUvV")
-    for s in (-1, 1):  # blunt nose caps
-        ring = [_hull(360 * i / 24, s * (L - 1.5), -1.6) for i in range(24)]
-        m.poly(ring, (s, 0, 0), band)
-    # Skins: roof, side below the windows, belly line; both sides.
-    P = lambda x, t, h: _hull(t, x, h)  # noqa: E731
-    m.shell(P, (-L + 2, L - 2), (47, 133), 20, 8, 0.6, 0.4, white, sink=3.2)
-    for f in (1, -1):
-        q = (lambda x, t, h: _hull(t, x, h)) if f > 0 else (lambda x, t, h: _hull(180 - t, x, h))  # noqa: E731
-        for x0, x1 in ((-L + 2, -66.4), (-65.6, -0.4), (0.4, 65.6), (66.4, L - 2)):
-            n = 6 if abs(x0) > 60 and abs(x1) > 60 else 4
-            m.shell(q, (x0, x1), (-37, -4), n, 4, 0.6, 0.4, white, sink=1.4)
-        # Window band: glass panes in a dark strip, pillars between them.
-        if f > 0:
-            for k in range(12):
-                x = -66 + 12 * k
-                if k in (3, 8):
-                    continue
-                a, b = 1.0, 11.0
-                y0, y1, z = 31.5, 48.0, 21.35
-                m.quad([(x + a, y0, z), (x + b, y0, z), (x + b, y1, z), (x + a, y1, z)], M("plastic", (0.8, 0.85, 0.9), kind="window"))
-                m.box((x + b + 0.3, y0 - 0.6, 20.0), (x + b + 1.7, y1 + 0.6, 21.9), frame_, bevel=0.3, skip="b")
-            m.box((-65.6, 48.6, 20.0), (77.4, 49.8, 21.7), glow("warm", 0.3), skip="b")
-            for k in (3, 8):  # doors
-                x = -66 + 12 * k
-                m.box((x - 0.4, 8.5, 20.4), (x + 12.4, 51.5, 23.4), frame_, bevel=0.8, skip="b")
-                m.box((x + 0.9, 10.0, 23.0), (x + 5.8, 50.0, 23.9), white, bevel=0.4, skip="b")
-                m.box((x + 6.2, 10.0, 23.0), (x + 11.1, 50.0, 23.9), white, bevel=0.4, skip="b")
-                for d in (1.9, 7.2):
-                    m.quad([(x + d, 28, 24.2), (x + d + 2.9, 28, 24.2), (x + d + 2.9, 47, 24.2), (x + d, 47, 24.2)], M("plastic", (0.8, 0.85, 0.9), kind="window"))
-                m.box((x + 3.0, 51.8, 21.6), (x + 9.0, 53.4, 23.6), glow("warm", 0.35), skip="b")
-        # Light line and a coloured belt below the windows.
-        m.shell(q, (-101.6, 101.6), (-9.8, -6.6), 20, 1, 1.15, 0.25, glow("secondary", 0.3), sink=0)
-        m.shell(q, (-101.6, 101.6), (-18, -11.5), 20, 1, 0.95, 0.25, panel(ORANGE), sink=0)
-    # Cab glass at both ends, lights in the nose.
-    for s in (-1, 1):
-        q = lambda x, t, h, s=s: _hull(t, s * x, h)  # noqa: E731
-        for t0, t1 in ((14, 45), (135, 166)):
-            m.shell(q, (81, 103), (t0, t1), 4, 3, 0.5, 0.3, plastic((0.08, 0.09, 0.11)), sink=1)
-        m.shell(q, (92, 110), (49, 131), 4, 6, 1.1, 0.3, plastic((0.08, 0.09, 0.11)), sink=1)
-        for z0 in (-1, 1):
-            m.shell(lambda x, t, h, s=s, z0=z0: _hull(t if z0 > 0 else 180 - t, s * x, h), (103, 111.5), (-14, 4), 2, 2, 1.0, 0.3, glow("warm", 0.55) if s > 0 else glow("danger", 0.4), sink=0.5)
-        m.box((s * (L - 6), 6, -9), (s * (L + 0.5), 15, 9), dark, bevel=1.4)
-        m.box((s * (L + 0.2) - 1.2, 8, -4), (s * (L + 0.2) + 1.6, 13, 4), steel(), bevel=0.6)
-    # Skirts gripping the beam, bogie covers.
-    for f in (-1, 1):
-        m.extrude([(f * 18.2, -7.0), (f * 21.4, -5.6), (f * 21.8, 8.5), (f * 18.2, 8.5)], -92, 92, dark, ch=0.7, n=4)
-        for x in (-62, 62):
-            m.box((x - 22, -9.0, f * 18.0), (x + 22, 5.5, f * 23.4), frame_, bevel=1.4)
-            for k in range(5):
-                m.box((x - 16 + 7 * k, -5.5, f * 22.8), (x - 13 + 7 * k, 2.5, f * 23.9), dark, bevel=0.3)
-        m.extrude(rect(1.4, 2.0, f * 22.0, 0.0), -39, 39, panel(YELLOW))
-    m.box((-104, 0.6, -18.4), (104, 7.0, 18.4), dark)
-    # Roof: long fairing with air conditioning and an aerial.
-    m.extrude([(-12, 59), (12, 59), (9.5, 62.4), (-9.5, 62.4)], -60, 60, frame_, ch=0.6, n=3)
-    for x in (-40, 0, 40):
-        m.box((x - 13, 61.6, -8), (x + 13, 64.6, 8), white, bevel=0.9)
-        for k in range(4):
-            m.box((x - 9.5 + 5.2 * k, 64.0, -5.5), (x - 6.5 + 5.2 * k, 65.0, 5.5), dark, bevel=0.0, skip="d")
-    m.rod((-66, 58, 0), (-68, 68, 0), 0.6, steel(), caps=True)
-    return m.finish(reach=26, grime=0.12, high=60, low=-9)
-
-
 def build():
     rail_beam()
     rail_pier()
     rail_column()
-    train()

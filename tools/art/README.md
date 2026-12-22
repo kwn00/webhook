@@ -9,6 +9,9 @@ python3.13 -m venv venv && venv/bin/pip install bpy==5.3.1 pillow numpy
 venv/bin/python tools/art/build.py            # or --only pack | materials | atlas | rooms
 ```
 
+Meshes carry the sign atlas coordinates, so when `--only atlas` changes the
+layout the pack is rebuilt with it.
+
 ## Look
 
 A living neon mega-city at night, grounded and industrial: poured concrete,

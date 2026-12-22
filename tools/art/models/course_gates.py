@@ -1,5 +1,7 @@
 """Gameplay props, part 3: the checkpoint gate and the finish structure. Both stand on a roof, origin on the roof surface at the play plane."""
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -107,6 +109,13 @@ def gate():
     return m.finish(reach=44, ground=0.0, grime=0.2, emitter_at=[0, 274, -1], base_at=[0, 3, 0])
 
 
+def _sign(name):
+    """Corner uvs of an atlas cell, for a quad given counter-clockwise from the bottom left."""
+    p = Path(__file__).resolve().parent.parent / "textures" / "atlas.json"
+    x0, y0, x1, y1 = json.loads(p.read_text())[name] if p.exists() else (0, 0, 0.05, 0.19)
+    return ((x0, y1), (x1, y1), (x1, y0), (x0, y0))
+
+
 def _finish_pylon(m, s):
     """One of the two uprights, axis at x = 85 s, z = -110."""
     armour, frame_, hull, dark = panel(PALE), panel(MID), panel(DARK), plastic(BLACK)
@@ -187,7 +196,7 @@ def finish_tower():
     m.box((-W / 2 - 3, cy - Hh / 2 - 3, -13), (W / 2 + 3, cy + Hh / 2 + 3, 3.0), hull, bevel=1.6)
     edge = [(o + (0, cy, 0), u, v) for o, u, v in rim(W + 12, Hh + 12, 24)]
     m.sweep([(0, -9), (6.4, -9), (6.4, 5.5), (5.0, 7.0), (1.2, 7.0), (0, 5.8)], edge, armour, loop=True, smooth=5)
-    m.quad([(-W / 2, cy - Hh / 2, 4.5), (W / 2, cy - Hh / 2, 4.5), (W / 2, cy + Hh / 2, 4.5), (-W / 2, cy + Hh / 2, 4.5)], M("plastic", (0.9, 0.9, 0.9), kind="screen", strength=0.35))
+    m.quad([(-W / 2, cy - Hh / 2, 4.5), (W / 2, cy - Hh / 2, 4.5), (W / 2, cy + Hh / 2, 4.5), (-W / 2, cy + Hh / 2, 4.5)], M("plastic", (1, 1, 1), kind="atlas", slot="accent", strength=0.42), uv=_sign("finish"))
     for sx in (-1, 1):
         for sy in (-1, 1):
             x, y = sx * (W / 2 + 1), cy + sy * (Hh / 2 + 1)

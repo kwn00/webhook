@@ -97,6 +97,8 @@ interface Block {
   style: number;
   tint: number;
   shops: boolean;
+  /** Stands in the lane: nothing deep on the side walls beside it, where the courier falls and hooks. */
+  lane?: boolean;
   /** Which walls get modules. */
   left: boolean;
   right: boolean;
@@ -109,6 +111,8 @@ interface Block {
 
 /** Modules standing out further than this (fire escapes, bay windows) would cut through a sign. */
 const FLAT = 22;
+/** The same for side walls next to the lane, where the courier passes. */
+const LANE_REACH = 10;
 
 function isFree(k: Block, x0: number, y0: number, x1: number, y1: number): boolean {
   for (const t of k.taken ?? []) if (x0 < t[2] && x1 > t[0] && y0 < t[3] && y1 > t[1]) return false;
@@ -130,6 +134,11 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
   const sy = upper / (n * STOREY);
   const g = STREET_Y - GROUND;
   const seed = (): number => rng.next();
+  let shallow = style.modules;
+  if (k.lane) {
+    const least = Math.min(...style.modules.map((m) => b.reach(m)));
+    shallow = style.modules.filter((m) => b.reach(m) <= Math.max(LANE_REACH, least));
+  }
 
   const face = (cx: (t: number) => number, cz: (t: number) => number, yaw: number, length: number, front: boolean, cover = Infinity): void => {
     // Side walls are only ever seen from their own side. Their front bay stays: its fittings show past the corner.
@@ -144,9 +153,13 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
       if (y - STOREY * sy > cover) continue;
       for (let i = 0; i < bays; i++) {
         const t = (i + 0.5) * bw;
-        const m = seed() < 0.24 ? Math.floor(seed() * style.modules.length) : base[i];
-        b.put(style.modules[m], cx(t), y, cz(t), { yaw, sx, sy, tint: k.tint, seed: seed(), glow: 0xffffff, side: sideOf(t) });
-        if (front && b.reach(style.modules[m]) > FLAT) (k.taken ??= []).push([cx(t) - bw / 2, y - STOREY * sy, cx(t) + bw / 2, y]);
+        const pickM = seed() < 0.24 ? Math.floor(seed() * style.modules.length) : base[i];
+        const beside = !front && sideOf(t) === 0;
+        const part = beside ? shallow[pickM % shallow.length] : style.modules[pickM];
+        // Styles without a flat module get their fittings pressed against the wall.
+        const sz = beside && k.lane ? Math.min(1, LANE_REACH / b.reach(part)) : 1;
+        b.put(part, cx(t), y, cz(t), { yaw, sx, sy, sz, tint: k.tint, seed: seed(), glow: 0xffffff, side: sideOf(t) });
+        if (front && b.reach(part) > FLAT) (k.taken ??= []).push([cx(t) - bw / 2, y - STOREY * sy, cx(t) + bw / 2, y]);
       }
       if (style.band && f > 0 && front) {
         for (let i = 0; i < bays; i++) b.put("band", cx((i + 0.5) * bw), y, cz((i + 0.5) * bw), { yaw, sx, tint: k.tint });
@@ -203,7 +216,7 @@ function roof(b: StaticBuilder, c: Build, k: Block, neon: boolean): void {
   if (neon) {
     // The ledge zone: where a hook on the wall becomes a zip.
     for (const x of [k.x0 - 2, k.x1 + 2]) {
-      for (const z of [k.zFront + 2]) b.put("neon_v", x, k.top + 20, z, { sy: (LEDGE_GRAB - 20) / 100 });
+      for (const z of [k.zFront + 2]) b.put("neon_v", x, k.top + 20, z, { sy: (LEDGE_GRAB - 34) / 100 });
     }
     const p = c.theme.primary;
     for (let x = k.x0; x < k.x1; x += 420) {
@@ -315,7 +328,7 @@ function playBuildings(b: StaticBuilder, props: StaticBuilder, c: Build): void {
       last = style;
       const k: Block = {
         x0: cuts[i], x1: cuts[i + 1], top: s.y, zFront: FRONT_Z, depth: DEPTH, style, tint: pick(rng, STYLES[style].tints), shops: true,
-        left: i === 0, right: i === fronts - 1,
+        left: i === 0, right: i === fronts - 1, lane: true,
       };
       clad(b, k, rng);
       dress(b, c, k, rng, 1, 1.25);

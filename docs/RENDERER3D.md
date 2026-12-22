@@ -5,7 +5,8 @@ geometry with physically based materials, and everything that is light or
 effect (sky, rope, reticle, particles, rain, holograms, bloom) with the 2D
 layers described in [RENDERER.md](RENDERER.md) on top. The 2D city layers are
 still there: they stand in when the 3D assets cannot be loaded, when the device
-has no float render targets, or when it is too slow even on "low".
+has no float render targets or refuses one of the shaders, or when it is too
+slow even on "low".
 
 ## The trick: a shift lens
 
@@ -82,15 +83,36 @@ The title screen stays dark behind a progress line until the assets are there
 (at most 9 s); a run never waits. If they arrive after the 2D city was shown,
 the switch happens between runs.
 
+`assets.ts` keeps only the mesh pack and the compressed image files. Every
+`loadGfx()` decodes fresh bitmaps, and whoever got them hands them back with
+`releaseGfx()` as soon as they are on the GPU: decoded they take more than
+100 MB. After a lost context the same files are decoded again; nothing is
+downloaded twice.
+
 ## Quality
 
 | | high | low |
 |---|---|---|
-| edges | 4x MSAA | none |
+| edges | 4x MSAA | 4x MSAA on phone-sized screens, else none |
 | shadows, normal maps, room parallax, reflections, rain rings | on | off |
 | lights per cell | 12 | 5 |
 | chamfers and fittings, far roof clutter, half the traffic lanes | all | reduced |
 | pixel budget | 1920 x 1100 | same, DPR 1.5 |
 
-The frame-time governor lowers the resolution first, then switches to "low",
-then (`GameRenderer.simplify`) to the 2D city.
+Two governors watch the frame time (`src/client/render/governor.ts`).
+`ResolutionGovernor` lowers the internal resolution first. When that is spent
+or does not help, `DetailGovernor` asks for "low", and after that for the 2D
+city (`GameRenderer.simplify`). A step is taken between runs, or at once when
+the game crawls (above 45 ms a frame). "low" is on trial: if it is not clearly
+faster, the pace is set by something else, such as a 30 fps power saving mode,
+and "high" comes back. The saved setting is never touched: a step lasts for the
+visit, or until the player picks a quality.
+
+## Rules that keep the picture honest
+
+- What stands in the lane (z about -40 to 20) is what can be hit. Gates, the
+  crane's mast and cables and other scenery stand behind it.
+- Side walls next to the lane only carry shallow modules: nothing sticks out
+  into a gap further than the wall the courier collides with.
+- What glows can be hooked: hook strips end where the solid ends.
+- Holograms and the haze over the laser line give way to the courier.

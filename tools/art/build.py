@@ -132,7 +132,12 @@ def main() -> None:
         from textures import atlas
 
         img, rects = atlas.build()
-        (HERE / "textures" / "atlas.json").write_text(json.dumps(rects, indent=1, sort_keys=True) + "\n")
+        layout = HERE / "textures" / "atlas.json"
+        text = json.dumps(rects, indent=1, sort_keys=True) + "\n"
+        if only and "pack" not in only and (not layout.exists() or layout.read_text() != text):
+            print("the atlas layout changed: the meshes carry its coordinates, so the pack is rebuilt too")
+            only.add("pack")
+        layout.write_text(text)
         publish("atlas", ".webp", webp(img, 86))
         print(f"atlas ({time.time() - t0:.0f}s)")
     if want("rooms"):

@@ -299,6 +299,8 @@ class Model:
     def paint(self, fn):
         """Vary the albedo of everything added so far: fn(pos Nx3, nrm Nx3, col Nx3) -> col Nx3."""
         for p in self.parts:
+            if p["key"][1] == KIND["window"]:
+                continue  # a pane's colour is its number
             p["col"] = np.clip(fn(p["pos"], p["nrm"], p["col"]), 0, 1)
 
     # ---------------------------------------------------------------- ambient occlusion

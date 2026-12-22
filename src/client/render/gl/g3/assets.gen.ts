@@ -1,6 +1,6 @@
 /** Written by tools/art/build.py: the current asset files. Do not edit. */
 export const GFX = {
-  pack: "/gfx/city.650bc47d35.bin",
+  pack: "/gfx/city.4481ba73c9.bin",
   atlas: "/gfx/atlas.f10be09795.webp",
   rooms: "/gfx/rooms.5c0aca199e.webp",
   /** In the order of MATERIALS. */

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { STREET_Y } from "@/game/constants";
+import { PLAYER_RADIUS, STREET_Y } from "@/game/constants";
 import { generateLevel } from "@/game/generator";
 import { GFX } from "@/client/render/gl/g3/assets.gen";
 import { Camera3 } from "@/client/render/gl/g3/camera";
@@ -94,7 +94,7 @@ describe("asset files", () => {
   it("contain every model the scene asks for", () => {
     const spy = new Spy(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
     for (const day of DAYS) build(day, spy);
-    for (const n of ["hero", "hero_lod", "scarf", "drone", "drone_rotor", "ring", "ring_core", "train", "car_a", "car_b", "van", "bus", "taxi", "truck", "scooter", "flyer_a", "flyer_b"]) spy.find(n);
+    for (const n of ["hero", "hero_lod", "scarf", "drone", "drone_rotor", "ring", "ring_core", "car_a", "car_b", "van", "bus", "taxi", "truck", "scooter", "flyer_a", "flyer_b"]) spy.find(n);
     expect([...spy.missing]).toEqual([]);
   });
 });
@@ -126,5 +126,19 @@ describe("the 3D city", () => {
     const roofs = near.runs.filter((r) => r.mesh === roofId).flatMap((r) => Array.from({ length: r.count }, (_, k) => near.data[(r.first + k) * REC_FLOATS + 1]));
     for (const b of level.solids) if (b.kind === "building" || b.kind === "tower") expect(roofs.some((y) => Math.abs(y - b.y) < 0.01)).toBe(true);
     expect(level.solids.every((b) => b.y < STREET_Y)).toBe(true);
+    // Beside the lane nothing on a side wall stands out further than the courier's radius: he collides with the wall.
+    let beside = 0;
+    for (const r of near.runs) {
+      const m = pack.meshes[r.mesh];
+      if (!/^f\d_\d/.test(m.name)) continue;
+      for (let i = r.first; i < r.first + r.count; i++) {
+        const o = i * REC_FLOATS;
+        const turned = Math.abs(new Int16Array(near.data.buffer, near.data.byteOffset + (o + 4) * 4, 4)[1]) > 20000;
+        if (!turned || near.data[o + 2] < -60) continue;
+        beside++;
+        expect(m.max[2] * near.data[o + 8]).toBeLessThanOrEqual(PLAYER_RADIUS);
+      }
+    }
+    expect(beside).toBeGreaterThan(50);
   });
 });

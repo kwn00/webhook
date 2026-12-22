@@ -186,6 +186,9 @@ flat in vec4 vMat;
 flat in vec4 vTint;
 flat in vec4 vGlow;
 flat in float vSeed;
+#ifdef SKIN
+uniform float uDither;          // 1: ghosts by screen door (no multisampling)
+#endif
 out vec4 fragColor;
 
 const vec2 MAT[${MATERIALS.length}] = vec2[](${matTable});
@@ -204,7 +207,7 @@ vec3 envLight(vec3 r, float rough) {
 float shadowAt(vec3 rel, float nol) {
 #ifdef HIGH
   vec4 s = uShadow * vec4(rel, 1.0);
-  if (s.x < 0.01 || s.x > 0.99 || s.y < 0.01 || s.y > 0.99) return 1.0;
+  if (s.x < 0.01 || s.x > 0.99 || s.y < 0.01 || s.y > 0.99 || s.z > 1.0) return 1.0;
   float bias = 0.0012 + 0.0025 * (1.0 - nol);
   float px = 1.25 / float(textureSize(uShadowTex, 0).x);
   float a = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
@@ -229,7 +232,7 @@ vec3 specular(vec3 n, vec3 v, vec3 l, float nov, float a2, vec3 f0) {
   float d = noh * noh * (a2 - 1.0) + 1.0;
   float ndf = a2 / (PI * d * d);
   float vis = 0.5 / (mix(2.0 * nol * nov, nol + nov, sqrt(a2)) + 1e-3);
-  float f = pow(1.0 - max(dot(v, h), 0.0), 5.0);
+  float f = pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
   return (f0 + (1.0 - f0) * f) * min(ndf * vis * nol, 8.0);
 }
 
@@ -417,7 +420,7 @@ void main() {
 
   vec3 rel = vRel;
   vec3 world = vec3(rel.xy + uCam3.xy, rel.z);
-  float nov = max(dot(n, v), 1e-3);
+  float nov = clamp(dot(n, v), 1e-3, 1.0);
   float alpha = max(rough * rough, 0.002);
   float a2 = alpha * alpha;
   vec3 f0 = mix(vec3(0.04), albedo, metal);
@@ -498,9 +501,8 @@ void main() {
     float body = 0.1 + 0.35 * dot(albedo, vec3(0.33)) + 0.35 * max(-n.y, 0.0);
     color = vTint.rgb * (body * scan + edge * 2.6) + emission * vGlow.rgb;
     opacity = clamp(vTint.a * (0.35 + 0.35 * scan + edge), 0.0, 1.0);
-#ifndef HIGH
-    if (fract(gl_FragCoord.x * 0.5 + floor(gl_FragCoord.y) * 0.25) > opacity) discard;
-#endif
+    // Without a multisampled target there is no alpha to coverage: a screen-door pattern instead.
+    if (uDither > 0.5 && fract(gl_FragCoord.x * 0.5 + floor(gl_FragCoord.y) * 0.25) > opacity) discard;
     emission = vec3(0.0);
   } else {
     // The courier's rim: light from the city behind, strongest from above, in the runner's own colour.

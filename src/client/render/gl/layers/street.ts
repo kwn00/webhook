@@ -85,6 +85,8 @@ uniform vec3 uRoad;
 uniform vec3 uDeep;
 uniform vec3 uMark;
 uniform vec3 uDanger;
+/** 3D city: the courier's place and how far the haze gives way to him (he is already in the picture). */
+uniform vec3 uHero;
 /** x = laser pulse (around 1), y = danger 0..1, z = wetness 0..1, w = haze amount. */
 uniform vec4 uAnim;
 /** x = haze drift, y = haze rise, z = camera x (vanishing point), w = chevron phase. */
@@ -113,7 +115,8 @@ void main() {
     // cover part of what is behind them: red over a pale background stays red instead of adding up to pink.
     vec3 air = mix(uHaze, uDanger * 0.7, k2 * 0.75);
     vec3 col = air * body * 0.5 * (1.0 - cover) + uDanger * (red * 0.6 + cover * 0.16);
-    fragColor = sceneOut(vec4(col, min(body * 0.46 * (1.0 - cover) + red * 0.34 + cover * 0.8, 0.94)));
+    float open = 1.0 - uHero.z * (1.0 - smoothstep(24.0, 80.0, distance(vWorld, uHero.xy)));
+    fragColor = sceneOut(vec4(col, min(body * 0.46 * (1.0 - cover) + red * 0.34 + cover * 0.8, 0.94)) * open);
     return;
   }
   // The road, in perspective: the line is its far edge.
@@ -299,6 +302,8 @@ export class Street implements Layer {
     if (y1 <= y0) return;
     prog.u4f("uRect", v.x0 - 8, y0, v.x1 - v.x0 + 16, y1 - y0);
     prog.u4f("uAnim", this.pulse(f.t), f.danger, this.wet, this.hazeAmount);
+    const p = f.frame.player;
+    prog.u3f("uHero", p.x, p.y, f.world3 && f.alive ? 0.8 : 0);
     prog.u4f("uScroll", this.hazeDrift, this.hazeRise, v.camX, this.chevPhase);
     f.st.bindTexture(NOISE_UNIT, noise.handle);
     f.st.setBlend(Blend.PREMULT);

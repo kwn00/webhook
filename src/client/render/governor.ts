@@ -58,6 +58,10 @@ export class ResolutionGovernor {
   private upBackoff = HOLD_UP_MIN;
   private downBackoff = HOLD_DOWN_MIN;
   private slowAtBottom = false;
+  /** Mean frame time of the last judged window in ms (NaN: none since the last full reset). */
+  mean = NaN;
+  /** Lowering the resolution was tried and changed nothing: geometry, draw calls or a frame-rate cap set the pace. */
+  unresponsive = false;
 
   constructor(private readonly levels: readonly number[] = LEVELS) {}
 
@@ -86,12 +90,16 @@ export class ResolutionGovernor {
       this.upBackoff = HOLD_UP_MIN;
       this.downBackoff = HOLD_DOWN_MIN;
       this.slowAtBottom = false;
+      this.mean = NaN;
+      this.unresponsive = false;
     }
     this.sum = 0;
     this.n = 0;
     this.grace = GRACE;
     this.fastRun = 0;
-    this.descentMean = NaN;
+    // A descent goes on after a restart: forgetting where it began would make a 30 fps cap look like a slow device.
+    if (this.level === 0) this.descentMean = NaN;
+    if (this.level < this.levels.length - 1) this.slowAtBottom = false;
     this.probingUp = false;
   }
 
@@ -118,6 +126,7 @@ export class ResolutionGovernor {
 
   private judge(mean: number): boolean {
     const last = this.levels.length - 1;
+    this.mean = mean;
     this.slowAtBottom = mean > SLOW_MS && this.level === last;
     if (mean > SLOW_MS) {
       this.fastRun = 0;
@@ -143,6 +152,7 @@ export class ResolutionGovernor {
       const from = this.descentLevel;
       this.descentMean = NaN;
       if (helped) return false;
+      this.unresponsive = true;
       this.holdDown = this.downBackoff;
       this.downBackoff = Math.min(HOLD_DOWN_MAX, this.downBackoff * 2);
       if (this.level === from) return false;
@@ -163,5 +173,78 @@ export class ResolutionGovernor {
       return true;
     }
     return false;
+  }
+}
+
+/** What is drawn: the 3D city in full or reduced detail, or the 2D city. */
+export type Detail = "high" | "low" | "flat";
+
+/** Play time spent too slow at the lowest resolution before the detail goes down (ms). */
+const STRUGGLE_MS = 4000;
+/** Slower than a 30 fps cap can explain: on "low" this gives the 3D city up. */
+const NOT_A_CAP_MS = 36;
+/** Slower than this the game is unplayable: do not wait for the end of the run. */
+const CRAWL_MS = 45;
+/** "low" must cut the frame time by at least this fraction to be kept. */
+const LOW_GAIN = 0.08;
+
+/**
+ * Decides when resolution is not enough and the detail has to go down, one step at a time: high, low, flat.
+ * A step costs a hitch and changes the look, so it is only `wanted` here; the game takes it between two runs,
+ * or at once when `urgent`. "low" is on trial: where it is no faster than "high" was (a device capped at 30 fps
+ * by its battery saver), the full picture comes back and stays.
+ */
+export class DetailGovernor {
+  /** The step to take, or null. */
+  wanted: Detail | null = null;
+  urgent = false;
+  private slowMs = 0;
+  /** Mean frame time on "high" while "low" is on trial (NaN: no trial). */
+  private before = NaN;
+  private lowUseless = false;
+
+  /** After every frame of play, with the resolution governor already fed. */
+  update(dtMs: number, detail: Detail, res: ResolutionGovernor): void {
+    if (detail === "flat" || this.wanted) {
+      this.urgent = this.wanted !== null && res.mean > CRAWL_MS;
+      return;
+    }
+    this.slowMs = res.struggling ? this.slowMs + Math.min(dtMs, 100) : 0;
+    const struggled = this.slowMs >= STRUGGLE_MS;
+    if (detail === "high") {
+      if (!struggled && !(res.unresponsive && !this.lowUseless)) return;
+      this.before = this.lowUseless ? NaN : res.mean;
+      this.want("low", res);
+      return;
+    }
+    if (this.before === this.before && res.mean === res.mean) {
+      const gained = res.mean < this.before * (1 - LOW_GAIN);
+      this.before = NaN;
+      if (!gained && res.mean < NOT_A_CAP_MS) {
+        this.lowUseless = true;
+        this.want("high", res);
+        return;
+      }
+    }
+    if (struggled || (res.unresponsive && res.mean > NOT_A_CAP_MS)) this.want("flat", res);
+  }
+
+  /** The step was taken. */
+  taken(): void {
+    this.wanted = null;
+    this.urgent = false;
+    this.slowMs = 0;
+  }
+
+  /** The player chose a quality: start over. */
+  reset(): void {
+    this.taken();
+    this.before = NaN;
+    this.lowUseless = false;
+  }
+
+  private want(d: Detail, res: ResolutionGovernor): void {
+    this.wanted = d;
+    this.urgent = res.mean > CRAWL_MS;
   }
 }

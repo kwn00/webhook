@@ -145,6 +145,10 @@ export class GLState {
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.DITHER);
     gl.depthMask(false);
+    // Flat varyings are equal on all three corners here. By default the last one counts, which D3D and Metal
+    // emulate with a geometry shader or rewritten indices for every draw; the first one is native.
+    const pv = gl.getExtension("WEBGL_provoking_vertex") as { FIRST_VERTEX_CONVENTION_WEBGL: number; provokingVertexWEBGL(mode: number): void } | null;
+    if (pv) pv.provokingVertexWEBGL(pv.FIRST_VERTEX_CONVENTION_WEBGL);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);

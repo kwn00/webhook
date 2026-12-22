@@ -487,8 +487,11 @@ export class Props implements Layer {
       const pop = 1 + flash * flash * 0.35;
       // Holograms drop a frame now and then.
       const flick = Math.sin(t * 23 + i * 5) > 0.96 ? 0.55 : 1;
+      // In the 3D city the courier is already in the picture: the dark plate clears while he passes behind it.
+      const away = Math.hypot((f.frame.player.x - cx) / 1.6, f.frame.player.y - ty);
+      const plate = f.world3 ? Math.max(0, Math.min(1, (away - 34) / 40)) : 1;
       b.mode(1, 0, 0);
-      b.rect(cx - (LABEL_W * 0.5 - 3) * pop, ty - (LABEL_H * 0.5 - 3) * pop, (LABEL_W - 6) * pop, (LABEL_H - 6) * pop, 0x03030a, 0.62);
+      b.rect(cx - (LABEL_W * 0.5 - 3) * pop, ty - (LABEL_H * 0.5 - 3) * pop, (LABEL_W - 6) * pop, (LABEL_H - 6) * pop, 0x03030a, 0.62 * plate);
       b.mode(1, 1, 0);
       b.glowEllipse(cx, ty, 110 * pop, 46 * pop, c, 0.2 * live + flash * 0.15);
       b.mode((done ? 1.6 : 2.1) + flash * 0.7, 1, 0);

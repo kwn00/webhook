@@ -117,7 +117,7 @@ export class Scene3 {
 
   constructor(
     private readonly rc: RenderCtx,
-    private readonly assets: GfxAssets,
+    assets: GfxAssets,
   ) {
     const st = rc.st;
     const gl = rc.gl;
@@ -150,7 +150,7 @@ export class Scene3 {
     this.atlas = this.image(UNIT_ATLAS, assets.atlas);
     this.rooms = this.image(UNIT_ROOMS, assets.rooms);
     this.env = this.bakeEnv();
-    this.bakeMaterials();
+    this.bakeMaterials(assets.materials);
     const shadowTex = gl.createTexture();
     const shadowFbo = gl.createFramebuffer();
     if (!shadowTex || !shadowFbo) throw new Error("WebGL: cannot create the shadow map");
@@ -284,8 +284,8 @@ export class Scene3 {
     return t;
   }
 
-  /** Unpack the material strips (albedo | normal + roughness | height + ao) into two mipmapped array textures. */
-  private bakeMaterials(): void {
+  /** Unpack the material sheets (see MATERIAL_FS) into two mipmapped array textures. */
+  private bakeMaterials(sheets: readonly ImageBitmap[]): void {
     const gl = this.gl;
     const st = this.st;
     const n = MATERIALS.length;
@@ -307,7 +307,7 @@ export class Scene3 {
     const fbo = gl.createFramebuffer();
     st.setBlend(Blend.NONE);
     for (let i = 0; i < n; i++) {
-      const img = this.assets.materials[Math.min(i, this.assets.materials.length - 1)];
+      const img = sheets[Math.min(i, sheets.length - 1)];
       const src = gl.createTexture();
       if (!src) throw new Error("WebGL: cannot create a texture");
       st.bindForEdit(src);
@@ -338,8 +338,23 @@ export class Scene3 {
     this.matB = b;
   }
 
-  private program(name: "static" | "skin" | "skin-outline" | "static-depth" | "skin-depth"): Program {
-    const high = this.quality === "high";
+  /**
+   * Compile everything the scene can draw with, so that a driver that refuses a shader says so before the scene
+   * is shown, and so that a step down from "high" does not compile in the middle of the game.
+   */
+  warm(): void {
+    if (this.quality === "high") {
+      this.program("static", true);
+      this.program("skin", true);
+      this.program("static-depth");
+      this.program("skin-depth");
+    }
+    this.program("static", false);
+    this.program("skin", false);
+    this.program("skin-outline");
+  }
+
+  private program(name: "static" | "skin" | "skin-outline" | "static-depth" | "skin-depth", high = this.quality === "high"): Program {
     const depth = name.endsWith("depth");
     const outline = name === "skin-outline";
     const key = depth || outline ? name : `${name}-${high ? "high" : "low"}`;
@@ -615,6 +630,7 @@ export class Scene3 {
       if (loc) this.gl.uniform4fv(loc, s.bones, 0, Math.min(MAX_BONES, s.boneCount) * 8);
       if (!depth) {
         p.u4f("uSkinTint", s.tint[0], s.tint[1], s.tint[2], s.tint[3]);
+        p.u1f("uDither", this.samples > 0 ? 0 : 1);
         p.u4f("uSkinGlow", s.glow[0], s.glow[1], s.glow[2], s.glow[3]);
       }
       st.bindVertexArray(this.skinVao);
@@ -729,10 +745,10 @@ export class Scene3 {
     this.targetBytes = 0;
   }
 
-  /** Bind and clear the 3D target. */
-  beginTarget(post: Post): void {
+  /** Bind and clear the 3D target. `phone`: a small screen, antialiased on "low" as well. */
+  beginTarget(post: Post, phone = false): void {
     const gl = this.gl;
-    const want = this.quality === "high" && !this.noMsaa ? this.maxSamples() : 0;
+    const want = (this.quality === "high" || phone) && !this.noMsaa ? this.maxSamples() : 0;
     // The scene texture is recreated by a resize: without MSAA the attachment has to follow it.
     if (want === 0 && this.attached !== post.sceneTexture) {
       this.dropTarget(post);

@@ -93,6 +93,8 @@ export interface Settings {
   /** Max ghosts raced at once (besides PB). */
   maxGhosts: number;
   quality: Quality;
+  /** The player picked `quality`; otherwise it is a guess, made again on every visit. */
+  qualityChosen: boolean;
   screenShake: boolean;
   /** Use the Canvas 2D fallback renderer instead of WebGL (for broken GPUs/drivers). */
   compatRenderer: boolean;
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showGhosts: true,
   maxGhosts: 3,
   quality: "high",
+  qualityChosen: false,
   screenShake: true,
   compatRenderer: false,
   lang: "ko",

@@ -78,7 +78,7 @@ export function SettingsOverlay({ settings, onChange, name, onEditName, onClose 
                 { value: "low", label: t("settings.low") },
               ]}
               value={settings.quality}
-              onChange={(v) => set("quality", v)}
+              onChange={(v) => onChange({ ...settings, quality: v, qualityChosen: true })}
             />
           </Row>
           <SwitchRow label={t("settings.shake")} checked={settings.screenShake} onChange={(v) => set("screenShake", v)} />

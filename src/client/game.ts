@@ -23,7 +23,7 @@ import type { AudioEngine } from "./audio";
 import { CameraRig } from "./camera";
 import { InputManager, type PressAim } from "./input";
 import { type GameRenderer, type RendererKind, createRenderer } from "./render";
-import { ResolutionGovernor } from "./render/governor";
+import { type Detail, DetailGovernor, ResolutionGovernor } from "./render/governor";
 import { getLocalBest } from "./storage";
 import type {
   AimView,
@@ -38,9 +38,6 @@ import type {
 } from "./types";
 
 const NO_GHOSTS: GhostView[] = [];
-
-/** Play time spent too slow at the lowest resolution before "high" gives way to "low". */
-const AUTO_LOW_AFTER_MS = 4000;
 
 /** Max simulation steps per animation frame (avoid spiral of death). */
 const MAX_STEPS_PER_FRAME = 30;
@@ -113,8 +110,9 @@ export class Game {
    * session renders on "low" (the saved setting is untouched; choosing a quality again clears it).
    */
   private autoLow = false;
-  /** Milliseconds of play spent struggling at the lowest resolution on "high". */
-  private struggleMs = 0;
+  /** "low" was too slow as well: the renderer draws its 2D city. */
+  private flat = false;
+  private readonly detail = new DetailGovernor();
   private readonly rig = new CameraRig();
   private readonly input: InputManager;
   private readonly ro: ResizeObserver | null = null;
@@ -256,11 +254,15 @@ export class Game {
   }
 
   setSettings(settings: Settings): void {
-    const qualityChanged = settings.quality !== this.settings.quality;
+    const chosen = settings.qualityChosen && !this.settings.qualityChosen;
+    const qualityChanged = settings.quality !== this.settings.quality || (chosen && (this.autoLow || this.flat));
     const rendererChanged = settings.compatRenderer !== this.settings.compatRenderer;
     this.settings = settings;
     this.input.autoAimTouch = settings.autoAimTouch;
-    if (qualityChanged) this.autoLow = false;
+    if (qualityChanged || rendererChanged) {
+      this.autoLow = this.flat = false;
+      this.detail.reset();
+    }
     if (rendererChanged) {
       this.governor.reset(true);
       this.mountRenderer(settings.compatRenderer ? "canvas2d" : "auto");
@@ -307,29 +309,27 @@ export class Game {
     return this.autoLow ? "low" : this.settings.quality;
   }
 
-  /**
-   * Dynamic resolution first; if the lowest resolution is still too slow on "high" for a few
-   * seconds of play, fall back to "low" for the rest of the session, and from there to the 2D city.
-   */
+  /** Dynamic resolution first; where that is not enough, less detail (see DetailGovernor). */
   private govern(rawMs: number): void {
     const measuring = this.phase === "running" && !this.paused && !document.hidden;
     if (this.governor.update(rawMs, measuring)) this.renderer.setResolutionScale(this.governor.scale);
-    if (!measuring || !this.governor.struggling) {
-      if (measuring) this.struggleMs = 0;
-      return;
-    }
-    this.struggleMs += Math.min(rawMs, 100);
-    if (this.struggleMs < AUTO_LOW_AFTER_MS) return;
-    this.struggleMs = 0;
-    if (this.quality === "low") {
-      // Last resort: the 2D city, back at full resolution.
+    if (!measuring) return;
+    this.detail.update(rawMs, this.flat ? "flat" : this.quality, this.governor);
+    if (this.detail.urgent) this.changeDetail();
+  }
+
+  /** Take the step the detail governor asks for, if any. */
+  private changeDetail(): void {
+    const want: Detail | null = this.detail.wanted;
+    if (!want) return;
+    this.detail.taken();
+    if (want === "flat") {
+      this.flat = true;
       if (!this.renderer.simplify?.()) return;
-      this.governor.reset(true);
-      this.renderer.setResolutionScale(this.governor.scale);
-      return;
+    } else {
+      this.autoLow = want === "low";
+      this.renderer.setQuality(this.quality);
     }
-    this.autoLow = true;
-    this.renderer.setQuality("low");
     this.governor.reset(true);
     this.renderer.setResolutionScale(this.governor.scale);
     this.resize();
@@ -397,6 +397,7 @@ export class Game {
     this.pbTimeMs = pbOk ? pb.timeMs : null;
     // Restarts are instant: the player must be on screen (and mouse aim relative to it) at once.
     this.rig.snap(level.start.x, level.start.y);
+    this.changeDetail();
     this.governor.reset();
     this.setPhase("ready");
   }

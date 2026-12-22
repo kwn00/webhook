@@ -20,7 +20,8 @@ import type { GLState } from "../core/context";
 import type { Rgb } from "../theme";
 import type { Camera3 } from "./camera";
 
-export const MAX_LIGHTS3 = 96;
+export const MAX_LIGHTS3 = 160;
+const FAR_LIGHT_Z = -540;
 export const GRID_W = 32;
 export const GRID_H = 16;
 export const CELL = 128;
@@ -41,6 +42,8 @@ export class LightSet {
   count = 0;
   /** Widest reach of any light in the set (for the range search). */
   reach = 0;
+  /** The largest radius of the set. */
+  maxRadius = 0;
 
   add(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, radius: number, c: Rgb, intensity: number, flicker = 0): void {
     this.rows.push([x0, y0, z0, radius, x1, y1, z1, c.r, c.g, c.b, intensity, flicker]);
@@ -51,8 +54,10 @@ export class LightSet {
     this.count = this.rows.length;
     this.data = new Float32Array(this.count * 12);
     this.reach = 0;
+    this.maxRadius = 0;
     this.rows.forEach((r, i) => {
       this.data.set(r, i * 12);
+      this.maxRadius = Math.max(this.maxRadius, r[3]);
       this.reach = Math.max(this.reach, r[3] + Math.abs(r[4] - r[0]));
     });
     this.rows.length = 0;
@@ -175,8 +180,9 @@ export class Lights3 {
   /** Register the lights of a level set that reach the visible range; `t` drives the flicker of buzzing ones. */
   addSet(set: LightSet, cam: Camera3, t: number): void {
     const d = set.data;
-    const min = cam.minX(-300, set.reach);
-    const max = cam.maxX(-300, 40);
+    // As deep as the signs across the street, and early enough for a light whose pool comes into view first.
+    const min = cam.minX(FAR_LIGHT_Z, set.reach);
+    const max = cam.maxX(FAR_LIGHT_Z, set.maxRadius);
     let lo = 0;
     let hi = set.count;
     while (lo < hi) {

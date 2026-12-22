@@ -85,13 +85,16 @@ function guessLang(): Settings["lang"] {
   return langs.some((l) => l?.toLowerCase().startsWith("ko")) ? "ko" : "en";
 }
 
-/** Phones and tablets with little memory or few cores start on "low": they would drop to it within seconds anyway. */
+/**
+ * Phones and tablets with little memory start on "low": they would drop to it within seconds anyway.
+ * Safari reports no memory and 4 cores for every iPhone, so those start on "high" and are measured in play.
+ */
 function guessQuality(): Quality {
   if (typeof navigator === "undefined" || typeof matchMedia === "undefined") return DEFAULT_SETTINGS.quality;
   if (!matchMedia("(pointer: coarse)").matches) return DEFAULT_SETTINGS.quality;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const cores = navigator.hardwareConcurrency;
-  return (memory !== undefined && memory <= 4) || (cores !== undefined && cores < 6) ? "low" : DEFAULT_SETTINGS.quality;
+  return (memory !== undefined ? memory <= 4 : cores !== undefined && cores < 4) ? "low" : DEFAULT_SETTINGS.quality;
 }
 
 export function loadSettings(): Settings {
@@ -102,6 +105,8 @@ export function loadSettings(): Settings {
   const num = (v: unknown, lo: number, hi: number, d: number) =>
     typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
   const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+  // Older versions stored the default without asking, so only their "low" is known to be a choice.
+  const chosen = r.qualityChosen === true || (r.qualityChosen === undefined && r.quality === "low");
   return {
     volume: num(r.volume, 0, 1, base.volume),
     music: bool(r.music, base.music),
@@ -109,7 +114,8 @@ export function loadSettings(): Settings {
     autoAimTouch: bool(r.autoAimTouch, base.autoAimTouch),
     showGhosts: bool(r.showGhosts, base.showGhosts),
     maxGhosts: Math.round(num(r.maxGhosts, 0, 5, base.maxGhosts)),
-    quality: r.quality === "low" || r.quality === "high" ? (r.quality as Quality) : base.quality,
+    quality: chosen && (r.quality === "low" || r.quality === "high") ? (r.quality as Quality) : base.quality,
+    qualityChosen: chosen,
     screenShake: bool(r.screenShake, base.screenShake),
     compatRenderer: bool(r.compatRenderer, base.compatRenderer),
     lang: r.lang === "ko" || r.lang === "en" ? r.lang : base.lang,
