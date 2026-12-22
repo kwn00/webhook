@@ -83,7 +83,7 @@ export function defaultLook(): Look {
 const WEATHER = {
   clear: { key: 0.7, rim: 0.95, amb: 0.08, fog: 0.00026, ground: 0.00075, wet: 0.35, rain: 0 },
   rain: { key: 0.34, rim: 0.5, amb: 0.082, fog: 0.0004, ground: 0.0014, wet: 1, rain: 1 },
-  fog: { key: 0.36, rim: 0.4, amb: 0.12, fog: 0.00085, ground: 0.0034, wet: 0.55, rain: 0 },
+  fog: { key: 0.46, rim: 0.6, amb: 0.12, fog: 0.00072, ground: 0.0026, wet: 0.6, rain: 0 },
   snow: { key: 0.5, rim: 0.6, amb: 0.12, fog: 0.00042, ground: 0.0017, wet: 0.3, rain: 0 },
 } as const;
 

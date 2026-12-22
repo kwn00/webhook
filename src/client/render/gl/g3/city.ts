@@ -79,6 +79,9 @@ interface Block {
   /** Which walls get modules. */
   left: boolean;
   right: boolean;
+  /** A building stands right against that wall, up to this height (y): the storeys behind it are left out. */
+  coverL?: number;
+  coverR?: number;
 }
 
 function pick<T>(rng: Rng, list: readonly T[]): T {
@@ -97,7 +100,7 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
   const g = STREET_Y - GROUND;
   const seed = (): number => rng.next();
 
-  const face = (cx: (t: number) => number, cz: (t: number) => number, yaw: number, length: number, front: boolean): void => {
+  const face = (cx: (t: number) => number, cz: (t: number) => number, yaw: number, length: number, front: boolean, cover = Infinity): void => {
     // Side walls are only ever seen from their own side. Their front bay stays: its fittings show past the corner.
     const sideOf = (t: number): -1 | 0 | 1 => (yaw < 0 ? (length - t > 120 ? -1 : 0) : yaw > 0 ? (t > 120 ? 1 : 0) : 0);
     const bays = Math.max(1, Math.round(length / 104));
@@ -107,6 +110,7 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
     const base = Array.from({ length: bays }, () => Math.floor(seed() * style.modules.length));
     for (let f = 0; f < n; f++) {
       const y = g - f * STOREY * sy;
+      if (y - STOREY * sy > cover) continue;
       for (let i = 0; i < bays; i++) {
         const t = (i + 0.5) * bw;
         const m = seed() < 0.24 ? Math.floor(seed() * style.modules.length) : base[i];
@@ -117,7 +121,7 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
       }
     }
     // Ground floor: 200-wide shops where they fit, shutters and service walls between.
-    let t = 0;
+    let t = STREET_Y - GROUND > cover ? length : 0;
     while (t < length - 1) {
       const left = length - t;
       if (k.shops && front && left >= 190 && seed() < 0.8) {
@@ -133,8 +137,8 @@ function clad(b: StaticBuilder, k: Block, rng: Rng): void {
   };
 
   face((t) => k.x0 + t, () => k.zFront, 0, w, true);
-  if (k.left) face(() => k.x0, (t) => k.zFront - k.depth + t, -Math.PI / 2, k.depth, false);
-  if (k.right) face(() => k.x1, (t) => k.zFront - t, Math.PI / 2, k.depth, false);
+  if (k.left) face(() => k.x0, (t) => k.zFront - k.depth + t, -Math.PI / 2, k.depth, false, k.coverL);
+  if (k.right) face(() => k.x1, (t) => k.zFront - t, Math.PI / 2, k.depth, false, k.coverR);
   const colSy = height / STOREY;
   for (const x of [k.x0, k.x1]) b.put(style.column, x, STREET_Y, k.zFront, { sy: colSy, tint: k.tint });
 }
@@ -284,6 +288,7 @@ function playBuildings(b: StaticBuilder, props: StaticBuilder, c: CityContext): 
 function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: CityContext, x0: number, x1: number): void {
   const rng = new Rng((c.level.seed ^ 0x2a77b1) >>> 0);
   let x = x0;
+  const blocks: Block[] = [];
   while (x < x1) {
     const w = 210 + rng.next() * 260;
     const storeys = 4 + Math.floor(rng.next() * rng.next() * 9);
@@ -291,11 +296,19 @@ function acrossTheStreet(b: StaticBuilder, props: StaticBuilder, c: CityContext,
     const style = Math.floor(rng.next() * STYLES.length);
     const z = ROW1_Z - Math.floor(rng.next() * 3) * 14;
     const k: Block = { x0: x, x1: x + w, top, zFront: z, depth: ROW1_DEPTH, style, tint: pick(rng, STYLES[style].tints), shops: true, left: true, right: true };
+    const last = blocks[blocks.length - 1];
+    if (last && x - last.x1 < 20) {
+      last.coverR = top;
+      k.coverL = last.top;
+    }
+    blocks.push(k);
+    x += w + (rng.next() < 0.35 ? 90 + rng.next() * 130 : 14);
+  }
+  for (const k of blocks) {
     clad(b, k, rng);
     roof(b, c, k, false);
-    clutter(props, c, k, rng, 0.8, z - 24);
+    clutter(props, c, k, rng, 0.8, k.zFront - 24);
     dress(b, c, k, rng, 1.5, 1.6);
-    x += w + (rng.next() < 0.35 ? 90 + rng.next() * 130 : 14);
   }
 }
 
@@ -399,7 +412,7 @@ export function buildCity(c: CityContext): StaticBuilder[] {
   const nearProps = new StaticBuilder(pack, { zNear: FRONT_Z, zFar: BACK_Z, shadows: true });
   const ground = new StaticBuilder(pack, { zNear: 120, zFar: -900 });
   const streetProps = new StaticBuilder(pack, { zNear: ROAD_NEAR + 60, zFar: ROAD_FAR - 60 });
-  const row1 = new StaticBuilder(pack, { zNear: ROW1_Z + 60, zFar: ROW1_Z - ROW1_DEPTH - 30 });
+  const row1 = new StaticBuilder(pack, { zNear: ROW1_Z + 60, zFar: ROW1_Z - ROW1_DEPTH - 30, far: true });
   const row1Props = new StaticBuilder(pack, { zNear: ROW1_Z, zFar: ROW1_Z - ROW1_DEPTH - 30, highOnly: true });
   playBuildings(near, nearProps, c);
   const x0 = minX - 1500;

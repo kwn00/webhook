@@ -632,7 +632,9 @@ export class Weather implements Layer {
     const cfg = FOG[this.kind];
     const o = which * 4;
     const span = cfg[o];
-    const amount = cfg[o + 1] * (this.quality === "high" ? 1 : 0.85);
+    // The 3D scene has its own depth fog: only drifting wisps are left to do here, and they lie in front of everything.
+    const solid = f.world3 ? (which === 0 ? 0.2 : 0.7) : 1;
+    const amount = cfg[o + 1] * solid * (this.quality === "high" ? 1 : 0.85);
     if (!(amount > 0)) return;
     const v = f.view;
     const top = STREET_Y - span;

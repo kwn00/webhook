@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lib import model
 from lib.model import M, Model, arc
 
 W = 100
@@ -617,7 +618,7 @@ def street():
     m.done(ao=False)
 
 
-def build():
+def shell():
     for v in range(4):
         apt(v)
     for v in range(3):
@@ -629,6 +630,17 @@ def build():
         curtain(v)
     trims()
     ground()
+
+
+def build():
+    shell()
+    # The block across the street, and weak devices: the same shapes without chamfers.
+    full = {m.name: m.tris() for m in model.REGISTRY}
+    before = len(model.REGISTRY)
+    model.FAR = True
+    shell()
+    model.FAR = False
+    model.REGISTRY[before:] = [m for m in model.REGISTRY[before:] if m.tris() < 0.85 * full[m.name.removesuffix("_far")]]
     signs()
     towers()
     street()

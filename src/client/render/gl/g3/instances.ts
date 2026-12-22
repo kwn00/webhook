@@ -111,8 +111,8 @@ export interface SetOptions {
   shadows?: boolean;
   /** Skipped on quality 'low'. */
   highOnly?: boolean;
-  /** Far enough away that the small fittings of its meshes do not show. */
-  lite?: boolean;
+  /** Far enough away that chamfers do not show: use the `_far` twins of its meshes. */
+  far?: boolean;
 }
 
 /** Collects static instances; `Scene3.addStatic` turns it into GPU data. */

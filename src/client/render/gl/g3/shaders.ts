@@ -67,6 +67,10 @@ layout(location = 7) in vec4 iScale;  // xyz, w = glow gain
 layout(location = 8) in vec4 iTint;
 layout(location = 9) in vec4 iGlow;   // rgb, a = flicker
 #endif
+#ifdef OUTLINE
+/** Contour width in world units. */
+uniform float uWidth;
+#endif
 #ifdef DEPTH
 uniform mat4 uShadowClip;
 #else
@@ -93,6 +97,9 @@ void main() {
            + w.z * (qrot(q2, p) * t2.w + t2.xyz) + w.w * (qrot(q3, p) * t3.w + t3.xyz);
   vec4 q = q0 * w.x + q1 * (dot(q0, q1) < 0.0 ? -w.y : w.y) + q2 * (dot(q0, q2) < 0.0 ? -w.z : w.z) + q3 * (dot(q0, q3) < 0.0 ? -w.w : w.w);
   q = normalize(q);
+#ifdef OUTLINE
+  rel += qrot(q, normalize(aNormal.xyz)) * uWidth;
+#endif
 #else
   vec3 rel = qrot(iRot, p * iScale.xyz) + iPos.xyz - vec3(uCam3.xy, 0.0);
 #endif
@@ -128,6 +135,14 @@ void main() {
 #endif
 #endif
 }
+`;
+
+/** The courier's contour: the body once more, a little fatter and seen from the inside, in one hot colour. */
+export const OUTLINE_FS = /* glsl */ `
+#include <frame>
+uniform vec4 uSkinGlow;
+out vec4 fragColor;
+void main() { fragColor = vec4(uSkinGlow.rgb * uSkinGlow.a, 1.0); }
 `;
 
 export const DEPTH_FS = /* glsl */ `
@@ -492,20 +507,23 @@ void main() {
 }
 `;
 
-/** Splits a material strip (albedo | normal.xy + roughness | height, ao) into the two array textures. */
+/**
+ * Splits a material sheet into the two array textures. The sheet is 3 x 2 squares: albedo, normal x, normal y over
+ * roughness, height, ao; everything but the albedo is grey, so that lossy compression (half-resolution colour) cannot mix it.
+ */
 export const MATERIAL_FS = /* glsl */ `
 uniform sampler2D uSrc;
 uniform float uPart;
 in vec2 vUv;
 out vec4 fragColor;
 void main() {
-  // Half a texel in from the strip borders, so neighbouring parts never bleed in.
-  vec2 e = 0.5 / vec2(textureSize(uSrc, 0));
-  float u = clamp(vUv.x / 3.0, e.x, 1.0 / 3.0 - e.x);
-  vec3 a = texture(uSrc, vec2(u, vUv.y)).rgb;
-  vec3 b = texture(uSrc, vec2(u + 1.0 / 3.0, vUv.y)).rgb;
-  vec3 c = texture(uSrc, vec2(u + 2.0 / 3.0, vUv.y)).rgb;
-  fragColor = uPart < 0.5 ? vec4(a, c.r) : vec4(b, c.g);
+  // Inside the borders, where colour from the next square bleeds in.
+  vec2 e = 1.5 / vec2(textureSize(uSrc, 0));
+  vec2 cell = vec2(1.0 / 3.0, 0.5);
+  vec2 uv = clamp(vUv * cell, e, cell - e);
+  vec2 g = clamp(vUv * cell, e / 3.0, cell - e / 3.0);
+  if (uPart < 0.5) fragColor = vec4(texture(uSrc, uv).rgb, texture(uSrc, g + cell).r);
+  else fragColor = vec4(texture(uSrc, g + vec2(cell.x, 0.0)).r, texture(uSrc, g + vec2(2.0 * cell.x, 0.0)).r, texture(uSrc, g + vec2(0.0, cell.y)).r, texture(uSrc, g + vec2(2.0 * cell.x, cell.y)).r);
 }
 `;
 

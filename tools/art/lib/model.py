@@ -43,6 +43,7 @@ class M:
 
 
 REGISTRY = []  # finished models, in order
+FAR = False  # while set, models are named <name>_far and leave out chamfers and round everything coarsely: same shape, for the distance
 
 
 def _to_blender(p):
@@ -51,7 +52,7 @@ def _to_blender(p):
 
 class Model:
     def __init__(self, name):
-        self.name = name
+        self.name = name + ("_far" if FAR else "")
         self.parts = []  # dict(pos, nrm, uv, mat, col) per triangle corner, model space
 
     # ---------------------------------------------------------------- primitives
@@ -59,6 +60,8 @@ class Model:
     def box(self, a, b, mat, bevel=0.0, segments=1, rot=None, pivot=None, skip=""):
         """Axis-aligned box between two corners. `skip`: faces to leave out, any of l r d u b f (left right down up back front).
         `rot`: (rx, ry, rz) degrees about `pivot` (default: the box centre)."""
+        if FAR:
+            bevel = 0.0
         lo = [min(a[i], b[i]) for i in range(3)]
         hi = [max(a[i], b[i]) for i in range(3)]
         v = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
@@ -83,6 +86,8 @@ class Model:
 
     def cyl(self, a, b, r, mat, sides=16, r2=None, bevel=0.0, caps=True, smooth=True):
         """Cylinder or cone from point a to point b."""
+        if FAR:
+            bevel, sides = 0.0, max(5, sides // 2)
         va, vb = Vector(_to_blender(a)), Vector(_to_blender(b))
         d = vb - va
         bm = bmesh.new()

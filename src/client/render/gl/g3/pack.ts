@@ -62,6 +62,8 @@ export class MeshPack {
   readonly indices: Uint32Array;
   readonly skinVertices: Uint8Array;
   readonly skinIndices: Uint32Array;
+  /** Per mesh: its `<name>_far` twin (same shape without chamfers), or the mesh itself. */
+  readonly far: Int32Array;
   private readonly byName = new Map<string, number>();
 
   constructor(buffer: ArrayBuffer) {
@@ -80,6 +82,7 @@ export class MeshPack {
     this.meshes = header.meshes;
     this.bones = header.bones ?? {};
     header.meshes.forEach((m, i) => this.byName.set(m.name, i));
+    this.far = Int32Array.from(header.meshes, (m, i) => this.byName.get(`${m.name}_far`) ?? i);
   }
 
   /** Index of a mesh, or -1. */

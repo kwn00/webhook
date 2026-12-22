@@ -181,6 +181,8 @@ export class CourseActors {
     const th = f.theme;
     const min = cam.minX(0, 120);
     const max = cam.maxX(0, 120);
+    const top = cam.minY(0) - 110;
+    const bottom = cam.maxY(0) + 110;
 
     const hook = p.hooked && !p.ledge ? this.find(level, p.hookX, p.hookY) : -1;
     if (hook !== this.hookIdx) {
@@ -203,6 +205,7 @@ export class CourseActors {
     const r2 = HOOK_RANGE * HOOK_RANGE;
     for (let i = lowerBoundX(anchors, min); i < anchors.length && anchors[i].x < max; i++) {
       const a = anchors[i];
+      if (a.y < top || a.y > bottom) continue;
       const dx = a.x - p.x;
       const dy = a.y - p.y;
       const hooked = i === hook;
@@ -240,7 +243,7 @@ export class CourseActors {
     const rings = level.rings;
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
-      if (r.x < min || r.x > max) continue;
+      if (r.x < min || r.x > max || r.y < top || r.y > bottom) continue;
       const at = this.usedAt[i];
       const gone = at === at;
       const u = gone ? Math.min(1, (t - at) / RING_COLLAPSE) : 0;
@@ -255,7 +258,7 @@ export class CourseActors {
 
     if (this.train >= 0) {
       for (const s of level.solids) {
-        if (s.kind !== "bridge" || s.x > max + 200 || s.x + s.w < min - 200) continue;
+        if (s.kind !== "bridge" || s.x > max + 200 || s.x + s.w < min - 200 || s.y < top - 60 || s.y > bottom + 60) continue;
         // A shuttle that glides from one end of the line to the other and waits there.
         const span = s.w - 260;
         if (span < 100) continue;

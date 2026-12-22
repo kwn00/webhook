@@ -91,6 +91,12 @@ export class World3 {
         h.glow[1] = c[1];
         h.glow[2] = c[2];
         h.glow[3] = 1 + spawn;
+        // Never thinner than about 0.8 CSS px, so the figure holds up on a phone without turning into a blob of light.
+        h.outline = Math.max(0.6, 0.8 / v.zoom);
+        h.outlineColor[0] = 0.12 + 0.88 * th.primary.r;
+        h.outlineColor[1] = 0.12 + 0.88 * th.primary.g;
+        h.outlineColor[2] = 0.12 + 0.88 * th.primary.b;
+        h.outlineColor[3] = 1.15 + 2 * spawn;
         sc.skin(h);
         if (this.scarf.ready) {
           this.scarf.pose(rig.scarf, sc.cam, this.hero.knotX, this.hero.knotY, this.hero.knotZ, f.t, 0.25);

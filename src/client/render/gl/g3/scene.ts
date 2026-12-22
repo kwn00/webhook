@@ -26,7 +26,7 @@ import { CELL } from "./lights";
 import { type Look, defaultLook } from "./look";
 import { MATERIALS, SLOTS } from "./materials";
 import { type MeshPack, SKIN_STRIDE, VERTEX_STRIDE } from "./pack";
-import { DEPTH_FS, ENV_FS, MATERIAL_FS, MAX_BONES, MESH_FS, MESH_VS } from "./shaders";
+import { DEPTH_FS, ENV_FS, MATERIAL_FS, MAX_BONES, MESH_FS, MESH_VS, OUTLINE_FS } from "./shaders";
 
 const SCENE_BINDING = 1;
 const UNIT_MAT_A = 8;
@@ -55,17 +55,22 @@ interface GpuSet {
   zFar: number;
   shadows: boolean;
   highOnly: boolean;
-  lite: boolean;
+  far: boolean;
 }
 
 /** One skinned character to draw this frame. */
 export interface SkinDraw {
   mesh: number;
+  /** Lighter twin on the same skeleton for the shadow map and 'low'. */
+  lod: number;
   /** 8 floats per bone: quaternion, translation (relative to the camera centre), scale. */
   bones: Float32Array;
   boneCount: number;
   tint: [number, number, number, number];
   glow: [number, number, number, number];
+  /** Width of the contour (world units), 0 = none, and its colour (display space, hot) with a gain. */
+  outline: number;
+  outlineColor: [number, number, number, number];
 }
 
 export class Scene3 {
@@ -76,6 +81,8 @@ export class Scene3 {
   private readonly st: GLState;
   private readonly gl: WebGL2RenderingContext;
   private readonly dyn: DynamicSet;
+  /** Per mesh: 1 = only ever seen far away (flying traffic), so never drawn in full. */
+  private readonly remote: Uint8Array;
   private readonly dynVao: WebGLVertexArrayObject;
   private readonly dynIbo: WebGLBuffer;
   private readonly vbo: WebGLBuffer;
@@ -122,6 +129,7 @@ export class Scene3 {
     st.bindVertexArray(null);
     this.ebo = this.buffer(gl.ELEMENT_ARRAY_BUFFER, this.pack.indices);
     this.dyn = new DynamicSet(MAX_DYNAMIC, this.pack.meshes.length);
+    this.remote = Uint8Array.from(assets.pack.meshes, (m) => (m.name.startsWith("flyer") ? 1 : 0));
     const ibo = gl.createBuffer();
     if (!ibo) throw new Error("WebGL: cannot create a buffer");
     this.dynIbo = ibo;
@@ -330,21 +338,23 @@ export class Scene3 {
     this.matB = b;
   }
 
-  private program(name: "static" | "skin" | "static-depth" | "skin-depth"): Program {
+  private program(name: "static" | "skin" | "skin-outline" | "static-depth" | "skin-depth"): Program {
     const high = this.quality === "high";
     const depth = name.endsWith("depth");
-    const key = depth ? name : `${name}-${high ? "high" : "low"}`;
+    const outline = name === "skin-outline";
+    const key = depth || outline ? name : `${name}-${high ? "high" : "low"}`;
     let p = this.programs.get(key);
     if (p) return p;
     const gl = this.gl;
-    p = this.rc.programs.create(`g3-${key}`, MESH_VS, depth ? DEPTH_FS : MESH_FS, {
+    p = this.rc.programs.create(`g3-${key}`, MESH_VS, depth ? DEPTH_FS : outline ? OUTLINE_FS : MESH_FS, {
       SKIN: name.startsWith("skin"),
       DEPTH: depth,
-      HIGH: high && !depth,
+      OUTLINE: outline,
+      HIGH: high && !depth && !outline,
     });
     const block = gl.getUniformBlockIndex(p.handle, "Scene3");
     if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(p.handle, block, SCENE_BINDING);
-    if (!depth) {
+    if (!depth && !outline) {
       p.sampler("uMatA", UNIT_MAT_A);
       p.sampler("uMatB", UNIT_MAT_B);
       p.sampler("uShadowTex", UNIT_SHADOW);
@@ -383,7 +393,7 @@ export class Scene3 {
       zFar: b.opts.zFar,
       shadows: b.opts.shadows === true,
       highOnly: b.opts.highOnly === true,
-      lite: b.opts.lite === true,
+      far: b.opts.far === true,
     });
   }
 
@@ -556,8 +566,11 @@ export class Scene3 {
           bound = true;
         }
         this.pointInstances(lo);
-        const m = pack.meshes[run.mesh];
-        st.drawElementsInstanced32(s.lite || shadowPass || !high ? (m.lite ?? m.count) : m.count, m.first, hi - lo);
+        // Far twins for the block across the street, shadows and 'low'; what has none drops its fittings instead.
+        const id = s.far || shadowPass || !high ? pack.far[run.mesh] : run.mesh;
+        const m = pack.meshes[id];
+        const lite = shadowPass || (!high && id === run.mesh);
+        st.drawElementsInstanced32(lite ? (m.lite ?? m.count) : m.count, m.first, hi - lo);
       }
     }
     if (this.dyn.runs > 0) {
@@ -565,10 +578,33 @@ export class Scene3 {
       this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.dynIbo);
       for (let r = 0; r < this.dyn.runs; r++) {
         this.pointInstances(this.dyn.runFirst[r]);
-        const m = pack.meshes[this.dyn.runMesh[r]];
-        st.drawElementsInstanced32(m.count, m.first, this.dyn.runCount[r]);
+        const id = this.dyn.runMesh[r];
+        const m = pack.meshes[id];
+        st.drawElementsInstanced32(shadowPass || !high || this.remote[id] ? (m.lite ?? m.count) : m.count, m.first, this.dyn.runCount[r]);
       }
     }
+  }
+
+  /** A hot contour around the bodies that ask for one (`outline` > 0): readable in front of anything, at any size. */
+  private drawOutlines(): void {
+    const gl = this.gl;
+    let p: Program | null = null;
+    for (const s of this.skins) {
+      if (!(s.outline > 0)) continue;
+      if (!p) {
+        p = this.program("skin-outline");
+        p.use();
+        gl.cullFace(gl.FRONT);
+      }
+      const loc = p.loc("uBones[0]") ?? p.loc("uBones");
+      if (loc) gl.uniform4fv(loc, s.bones, 0, Math.min(MAX_BONES, s.boneCount) * 8);
+      p.u4f("uSkinGlow", s.outlineColor[0], s.outlineColor[1], s.outlineColor[2], s.outlineColor[3]);
+      p.u1f("uWidth", s.outline);
+      this.st.bindVertexArray(this.skinVao);
+      const m = this.pack.meshes[this.quality !== "high" ? s.lod : s.mesh];
+      this.st.drawElementsInstanced32(m.count, m.first, 1);
+    }
+    if (p) gl.cullFace(gl.BACK);
   }
 
   private drawSkins(p: Program, depth: boolean): void {
@@ -582,7 +618,7 @@ export class Scene3 {
         p.u4f("uSkinGlow", s.glow[0], s.glow[1], s.glow[2], s.glow[3]);
       }
       st.bindVertexArray(this.skinVao);
-      const m = this.pack.meshes[s.mesh];
+      const m = this.pack.meshes[depth || this.quality !== "high" ? s.lod : s.mesh];
       st.drawElementsInstanced32(m.count, m.first, 1);
     }
   }
@@ -749,6 +785,7 @@ export class Scene3 {
       if (this.samples > 0) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       this.drawSkins(this.program("skin"), false);
       if (this.samples > 0) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      this.drawOutlines();
     }
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);

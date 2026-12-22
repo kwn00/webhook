@@ -41,7 +41,8 @@ export class HeroPose {
     const id = pack.find(mesh);
     const bones = pack.bones.hero;
     this.ready = id >= 0 && bones !== undefined && bones.length >= BONES;
-    this.draw = { mesh: Math.max(0, id), bones: new Float32Array(BONES * 8), boneCount: BONES, tint: [1, 1, 1, 1], glow: [1, 1, 1, 1] };
+    const lod = pack.find(`${mesh}_lod`);
+    this.draw = { mesh: Math.max(0, id), lod: Math.max(0, lod >= 0 ? lod : id), bones: new Float32Array(BONES * 8), boneCount: BONES, tint: [1, 1, 1, 1], glow: [1, 1, 1, 1], outline: 0, outlineColor: [1, 1, 1, 1] };
     this.rest = new Float32Array(BONES * 3);
     this.restAngle = new Float32Array(BONES);
     const data = id >= 0 ? (pack.info(id).data ?? {}) : {};
@@ -197,7 +198,7 @@ export class ScarfPose {
     const id = pack.find("scarf");
     this.ready = id >= 0;
     this.length = id >= 0 ? ((pack.info(id).data?.length as number | undefined) ?? 13) : 13;
-    this.draw = { mesh: Math.max(0, id), bones: new Float32Array(SCARF_BONES * 8), boneCount: SCARF_BONES, tint: [1, 1, 1, 1], glow: [1, 1, 1, 1] };
+    this.draw = { mesh: Math.max(0, id), lod: Math.max(0, id), bones: new Float32Array(SCARF_BONES * 8), boneCount: SCARF_BONES, tint: [1, 1, 1, 1], glow: [1, 1, 1, 1], outline: 0, outlineColor: [1, 1, 1, 1] };
   }
 
   pose(scarf: Scarf, cam: Camera3, knotX: number, knotY: number, knotZ: number, t: number, width: number): void {
