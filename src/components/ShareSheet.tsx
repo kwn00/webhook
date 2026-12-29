@@ -96,7 +96,8 @@ export function ShareSheet({ title, level, best, medal, paces, name, tag, standi
   function message(): string {
     const current = shown === sent ? record : recordOf(sent);
     return [
-      `WEBHOOK #${dayNumber(level.day)} · ${level.name}`,
+      // (Not "#11": KakaoTalk makes a hashtag of that, and a tap on it leads to a search.)
+      `WEBHOOK No.${dayNumber(level.day)} · ${level.name}`,
       `${medal ? MEDAL_EMOJI[medal] : "🏁"} ${formatTime(best.timeMs)}${best.timeMs < 60_000 ? t("share.seconds") : ""}`,
       ...(run && sections.length > 0 ? [sectionLine(sections, run)] : []),
       t(current === null ? "share.callCity" : standing === "ahead" ? "share.callBack" : standing === "behind" ? "share.callBehind" : "share.call"),
