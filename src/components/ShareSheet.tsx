@@ -137,7 +137,7 @@ export function ShareSheet({ title, level, best, medal, name, tag, standing, not
           {record === null && <p className={styles.note}>{t("share.tooLong")}</p>}
         </div>
         {manual !== null && (
-          <label className={styles.manual}>
+          <label className={styles.manual} ref={(el) => el?.scrollIntoView({ block: "nearest" })}>
             {t("share.manual")}
             <textarea readOnly rows={4} value={manual} onFocus={(e) => e.currentTarget.select()} />
           </label>

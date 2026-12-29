@@ -635,6 +635,13 @@
   }
 }
 
+/* The strip would run into the menu. */
+@media (max-width: 720px) and (max-height: 500px) and (orientation: landscape) {
+  .strip li:nth-last-child(n + 5) {
+    display: none;
+  }
+}
+
 /* Play has to be in view without scrolling. */
 @media (max-height: 325px) and (orientation: landscape) {
   .subtitle,
