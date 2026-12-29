@@ -10,7 +10,7 @@ import { Game } from "@/client/game";
 import { type History, HISTORY_KEY, loadHistory, mergeHistory, saveHistory, withRun } from "@/client/history";
 import { t as translate } from "@/client/i18n";
 import { getIdentity, type Identity, isValidName, setPlayerName } from "@/client/identity";
-import { getLocalBest, loadDetail, loadFlag, loadSettings, type LocalBest, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
+import { fasterBest, getLocalBest, loadDetail, loadFlag, loadSettings, type LocalBest, localBestKey, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
 import { gapTo, nextTarget, paceTarget, playerTarget, rankFor, type Target } from "@/client/target";
 import type { FinishResult, MenuAction, Settings } from "@/client/types";
 import { SIM_VERSION } from "@/game/constants";
@@ -153,6 +153,8 @@ export function WebhookApp() {
   const inFlightRef = useRef(0);
   /** Attempts so far, per local PB and name, of the title screen sending it on its own. */
   const pbSyncRef = useRef(new Map<string, number>());
+  /** A run just taken over from another tab, which is probably still submitting it. */
+  const adoptedRef = useRef<string | null>(null);
   const boardAtRef = useRef(0);
   const challengeTriesRef = useRef(0);
   /** Bumped whenever the player moves on: a recording that arrives later is not shown any more. */
@@ -367,10 +369,27 @@ export function WebhookApp() {
 
   useEffect(() => saveHistory(history), [history]);
 
-  // Another tab (a challenge link opens in a new one) keeps the same book.
+  /**
+   * Another tab saved a faster run of this city. That tab submits it too, so the sync below waits a moment and
+   * then asks the server again: it sends the run only if it did not get there (offline, no name, tab closed).
+   */
+  const adoptBest = useEffectEvent(() => {
+    const stored = getLocalBest(day);
+    if (!stored || fasterBest(localBest, stored) !== stored) return;
+    const run = `${day}:${stored.timeMs}`;
+    adoptedRef.current = run;
+    window.setTimeout(() => {
+      if (adoptedRef.current === run) adoptedRef.current = null;
+      setRevision((r) => r + 1);
+    }, RETRY_DELAY_MS);
+    setLocalBest(stored);
+  });
+
+  // Another tab (a challenge link opens in a new one) keeps the same book and the same bests.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === HISTORY_KEY) setHistory((h) => mergeHistory(h, loadHistory()));
+      else if (e.key?.startsWith(localBestKey(""))) adoptBest();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -429,6 +448,8 @@ export function WebhookApp() {
     const onVisible = () => {
       if (document.hidden) return;
       check();
+      // Phones freeze pages in the background, which can miss the event.
+      adoptBest();
       refreshStale(BOARD_MAX_AGE_MS);
     };
     const id = window.setInterval(check, ROLLOVER_CHECK_MS);
@@ -527,6 +548,7 @@ export function WebhookApp() {
     // Only a settled, current answer: while a refetch or a submission is pending the best may be stale.
     if (!me.data || me.loading || me.error || inFlightRef.current > 0) return;
     if (me.data.timeMs !== null && me.data.timeMs <= localBest.timeMs) return;
+    if (adoptedRef.current === `${day}:${localBest.timeMs}`) return;
     const key = `${day}:${localBest.timeMs}:${identity.name}`;
     const tries = pbSyncRef.current.get(key) ?? 0;
     if (tries >= PB_SYNC_TRIES) return;
@@ -830,12 +852,12 @@ export function WebhookApp() {
   function handleFinish(result: FinishResult) {
     const id = ++runIdRef.current;
     const live = isSubmittableDay(result.day, serverNow());
+    // Read again: this tab may not know yet what another one saved during the run.
+    const before = fasterBest(localBest, getLocalBest(result.day));
     if (result.isPb) {
-      const best: LocalBest = { timeMs: result.timeMs, inputs: result.inputs, splits: result.splits, version: result.version };
-      saveLocalBest(result.day, best);
-      setLocalBest(best);
+      setLocalBest(saveLocalBest(result.day, { timeMs: result.timeMs, inputs: result.inputs, splits: result.splits, version: result.version }));
       audioRef.current?.ui("pb");
-    }
+    } else setLocalBest(before);
     setHistory((h) => withRun(h, result.day, { ms: result.timeMs, medal: medalFor(result.timeMs, paces), live }));
     const submit: SubmitState = live
       ? identity.name !== null && isValidName(identity.name)
@@ -844,7 +866,8 @@ export function WebhookApp() {
       : archive
         ? { kind: "archive" }
         : { kind: "closed" };
-    setOutcome({ id, result, prevBest: localBest, prevBestMs: bestMs, challenge, submit });
+    const prevBestMs = before && (bestMs === null || before.timeMs < bestMs) ? before.timeMs : bestMs;
+    setOutcome({ id, result, prevBest: before, prevBestMs, challenge, submit });
     setScreen("finish");
     setOverlays([]);
     // Mark the results as on screen now, not after the commit: an instant failure (offline)

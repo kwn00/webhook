@@ -455,14 +455,18 @@ export class Game {
     this.resumeMs = 0;
     this.splitDelta = this.splitLabel = null;
     this.coach.reset();
-    const pb = getLocalBest(level.day);
-    this.pbSplits = pb ? pb.splits : null;
-    this.pbTimeMs = pb ? pb.timeMs : null;
+    this.readBest();
     // Restarts are instant: the player must be on screen (and mouse aim relative to it) at once.
     this.rig.snap(level.start.x, level.start.y);
     this.changeDetail();
     this.governor.reset();
     this.setPhase("ready");
+  }
+
+  private readBest(): void {
+    const pb = getLocalBest(this.level!.day);
+    this.pbSplits = pb ? pb.splits : null;
+    this.pbTimeMs = pb ? pb.timeMs : null;
   }
 
   private setPhase(p: GamePhase): void {
@@ -527,6 +531,8 @@ export class Game {
     if (!this.canAct() || this.phase === "finished") return;
     const s = this.sim!;
     if (this.phase === "ready") {
+      // Another tab may have saved a faster run while this one was waiting at the start.
+      this.readBest();
       this.setPhase("running");
       this.acc = DT; // start stepping on the very next frame
     }
@@ -649,6 +655,9 @@ export class Game {
     this.coast = startCoast(s);
     let rings = 0;
     for (let i = 0; i < s.ringsUsed.length; i++) rings += s.ringsUsed[i];
+    // Another tab may have saved a faster run since this one started: then this is no new best.
+    const pb = getLocalBest(level.day);
+    if (pb && (this.pbTimeMs === null || pb.timeMs < this.pbTimeMs)) this.pbTimeMs = pb.timeMs;
     const rival = this.target;
     const toBeat = rival ? rival.track.finishMs : this.pbTimeMs;
     if (toBeat !== null) {

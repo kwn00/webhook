@@ -180,24 +180,73 @@ function isLocalBest(v: unknown): v is LocalBest {
   );
 }
 
-/** The player's best on `day`, or null: a run made under other physics can be neither raced nor beaten. */
-export function getLocalBest(day: string): LocalBest | null {
-  const v = readJson(PB_PREFIX + day);
-  if (!isLocalBest(v) || v.version !== SIM_VERSION) return null;
-  return { timeMs: v.timeMs, inputs: v.inputs, splits: v.splits, version: v.version };
+function parseAnyBest(raw: string | null | undefined): LocalBest | null {
+  try {
+    const v: unknown = JSON.parse(raw ?? "null");
+    return isLocalBest(v) ? { timeMs: v.timeMs, inputs: v.inputs, splits: v.splits, version: v.version } : null;
+  } catch {
+    return null;
+  }
 }
 
-export function saveLocalBest(day: string, best: LocalBest): void {
-  const key = PB_PREFIX + day;
+function parseBest(raw: string | null | undefined): LocalBest | null {
+  const best = parseAnyBest(raw);
+  return best?.version === SIM_VERSION ? best : null;
+}
+
+/** A tab opened before an update must not write its runs over those of the updated game. */
+function isFromNewerGame(raw: string | null): boolean {
+  return (parseAnyBest(raw)?.version ?? 0) > SIM_VERSION;
+}
+
+/** `b` if it is faster, else `a` itself (also when they are equal: the earlier run stays). Pure. */
+export function fasterBest(a: LocalBest | null, b: LocalBest | null): LocalBest | null {
+  return b && (!a || b.timeMs < a.timeMs) ? b : a;
+}
+
+/** localStorage key of a day's best (a `storage` event names it when another tab saves a run). */
+export function localBestKey(day: string): string {
+  return PB_PREFIX + day;
+}
+
+/** What the storage itself holds (`read` prefers what this page could not store). */
+function readStored(key: string): string | null {
+  try {
+    return store()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The player's best on `day`, or null: a run made under other physics can be neither raced nor beaten. */
+export function getLocalBest(day: string): LocalBest | null {
+  const key = localBestKey(day);
+  // Another tab may have stored a faster run than the one this page could not store.
+  return fasterBest(parseBest(readStored(key)), parseBest(unsaved.get(key)));
+}
+
+/**
+ * Saves a run unless a faster one is there already (another tab may have saved it since this one last looked),
+ * and returns the one that counts.
+ */
+export function saveLocalBest(day: string, best: LocalBest): LocalBest {
+  const known = getLocalBest(day);
+  if (known && known.timeMs <= best.timeMs) return known;
+  const key = localBestKey(day);
+  if (isFromNewerGame(readStored(key))) {
+    unsaved.set(key, JSON.stringify(best));
+    return best;
+  }
   writeJson(key, { ...best, savedAt: Date.now() } satisfies StoredBest);
   const s = store();
-  if (!s) return;
+  if (!s) return best;
   try {
     const extra = pbKeys(s).length - PB_KEEP;
     if (extra > 0) dropPbs(s, key, extra);
   } catch {
     // Storage disabled: there is nothing to prune.
   }
+  return best;
 }
 
 /** Bump when drawing gets clearly cheaper or dearer: what a device was found too slow for then says nothing any more. */

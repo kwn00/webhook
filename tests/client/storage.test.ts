@@ -62,12 +62,46 @@ describe("local bests", () => {
     expect(s.getLocalBest(addDays(DAY, 1))).toBeNull();
   });
 
+  it("are never replaced by a slower run from another tab", async () => {
+    const tabA = await visit();
+    const tabB = await visit();
+    tabB.saveLocalBest(DAY, best(35_000));
+    expect(tabA.saveLocalBest(DAY, best(38_000))).toEqual(best(35_000));
+    expect((await visit()).getLocalBest(DAY)).toEqual(best(35_000));
+    // An equal time leaves the earlier run, a faster one replaces it.
+    expect(tabA.saveLocalBest(DAY, { ...best(35_000), inputs: "0,2,31,0" }).inputs).toBe("0,2,30,0");
+    expect(tabA.saveLocalBest(DAY, best(34_999))).toEqual(best(34_999));
+    expect(tabB.getLocalBest(DAY)?.timeMs).toBe(34_999);
+  });
+
+  it("are the faster of what this page could not store and what another tab stored", async () => {
+    const tabA = await visit();
+    const tabB = await visit();
+    disk.blocked = true;
+    tabA.saveLocalBest(DAY, best(38_000));
+    expect(tabA.getLocalBest(DAY)?.timeMs).toBe(38_000);
+    disk.blocked = false;
+    tabB.saveLocalBest(DAY, best(40_000));
+    expect(tabA.getLocalBest(DAY)?.timeMs).toBe(38_000);
+    tabB.saveLocalBest(DAY, best(35_000));
+    expect(tabA.getLocalBest(DAY)?.timeMs).toBe(35_000);
+  });
+
   it("from another physics version do not count", async () => {
     const s = await visit();
     s.saveLocalBest(DAY, best(16190, SIM_VERSION - 1));
     expect(s.getLocalBest(DAY)).toBeNull();
     s.saveLocalBest(DAY, best(36162));
     expect(s.getLocalBest(DAY)?.timeMs).toBe(36162);
+  });
+
+  it("of an updated game are not overwritten by a tab from before the update", async () => {
+    const updated = JSON.stringify(best(35_000, SIM_VERSION + 1));
+    disk.data.set(`webhook:pb:${DAY}`, updated);
+    const s = await visit();
+    expect(s.saveLocalBest(DAY, best(42_000))).toEqual(best(42_000));
+    expect(s.getLocalBest(DAY)?.timeMs).toBe(42_000);
+    expect(disk.data.get(`webhook:pb:${DAY}`)).toBe(updated);
   });
 
   it("survive garbage in the storage", async () => {

@@ -354,6 +354,31 @@ describe("checkpoint and finish deltas", () => {
     expect(result!.timeMs).toBe(novice.finishMs);
   });
 
+  it("compare with a run that another tab saved while this one waited at the start", () => {
+    const best = (timeMs: number, splits: number[]) => ({ timeMs, inputs: "", splits, version: SIM_VERSION });
+    const mine = splitsOf(novice.events);
+    fake.best = best(novice.finishMs + 5000, mine.map((t) => t + 600));
+    const deltas: (number | null)[] = [];
+    const { game, input } = make({ onCheckpoint: (_i, _ms, delta) => deltas.push(delta) });
+    fake.best = best(novice.finishMs - 1000, mine.map((t) => t - 120));
+    playRun(input, game, novice.events);
+    expect(deltas).toEqual([1000, 1000, 1000]);
+  });
+
+  it("know a faster run that another tab saved during this one", () => {
+    const run = (stored: number, during: number): FinishResult => {
+      const best = (timeMs: number) => ({ timeMs, inputs: "", splits: splitsOf(novice.events), version: SIM_VERSION });
+      fake.best = best(stored);
+      let result: FinishResult | null = null;
+      const { game, input } = make({ onFinish: (r) => (result = r), onCheckpoint: () => (fake.best = best(during)) });
+      playRun(input, game, novice.events);
+      return result!;
+    };
+    expect(run(novice.finishMs + 5000, novice.finishMs - 1000)).toMatchObject({ isPb: false, prevBestMs: novice.finishMs - 1000 });
+    // A best that got slower (the storage was cleared) does not turn a slower run into a new best.
+    expect(run(novice.finishMs - 1000, novice.finishMs + 5000)).toMatchObject({ isPb: false, prevBestMs: novice.finishMs - 1000 });
+  });
+
   it("show the split against the target at a gate, and against the best without one", () => {
     const mine = splitsOf(novice.events);
     fake.best = { timeMs: novice.finishMs + 1000, inputs: "", splits: mine.map((t) => t + 120), version: SIM_VERSION };
