@@ -13,7 +13,8 @@ import { playBot, planBot } from "@/game/bot";
 import { SIM_VERSION } from "@/game/constants";
 import { generateLevel } from "@/game/generator";
 import { InputFeeder, decodeInputs, encodeInputs } from "@/game/replay";
-import { INPUT_PRESS_AUTO, INPUT_RELEASE, type SimState, createSim, step } from "@/game/sim";
+import { INPUT_PRESS, INPUT_PRESS_AUTO, INPUT_RELEASE, type SimState, createSim, step } from "@/game/sim";
+import { gridIndex } from "@/share/aim";
 
 interface FakeRenderer {
   kind: "webgl" | "canvas2d";
@@ -167,6 +168,30 @@ function expectSameAsLog(peek: { sim: SimState; events: Parameters<typeof encode
   const pick = (v: SimState) => [v.x, v.y, v.vx, v.vy, v.falls, v.hooked, v.held, v.finished];
   expect(pick(s)).toEqual(pick(peek.sim));
 }
+
+describe("the aim grid", () => {
+  const aims: Record<string, (i: number) => PressAim> = {
+    mouse: (i) => ({ kind: "screen", sx: 640 + 61 * i, sy: 300 - 37 * i }),
+    "mouse far off the course": (i) => ({ kind: "screen", sx: 90_000 - 7001 * i, sy: -80_000 }),
+    touch: (i) => ({ kind: "screen", sx: 800 + 20 * i, sy: 20 + 5 * i }),
+    gamepad: (i) => ({ kind: "dir", dx: Math.round(1000 * Math.cos(i / 9)), dy: -Math.round(1000 * Math.sin(i / 9)) }),
+  };
+
+  it.each(Object.keys(aims))("%s: what is flown is what is recorded, and fits a link", (device) => {
+    const { input, peek } = make();
+    input.lastDevice = device.split(" ")[0];
+    for (let i = 0; i < 12; i++) {
+      input.press(aims[device](i));
+      play(330);
+      input.release();
+      play(180);
+    }
+    const manual = peek.events.filter((e) => e.code === INPUT_PRESS);
+    expect(manual.length).toBeGreaterThan(2);
+    for (const e of manual) expect(gridIndex(e.dx, e.dy), `${e.dx},${e.dy}`).not.toBeNull();
+    expectSameAsLog(peek);
+  });
+});
 
 describe("pause", () => {
   /** Swinging on a rope, then paused for five seconds. */

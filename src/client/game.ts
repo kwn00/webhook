@@ -19,6 +19,7 @@ import {
   previewHook,
   step,
 } from "@/game/sim";
+import { snapAim } from "@/share/aim";
 import { tapIsWasted } from "./assist";
 import type { AudioEngine } from "./audio";
 import { CameraRig, respawnPan } from "./camera";
@@ -553,6 +554,8 @@ export class Game {
     }
     dx = Math.max(-AIM_CLAMP, Math.min(AIM_CLAMP, dx));
     dy = Math.max(-AIM_CLAMP, Math.min(AIM_CLAMP, dy));
+    // Before the touch assist, which has to judge the shot that will be fired.
+    [dx, dy] = snapAim(dx, dy);
     // A non-finite offset would be recorded as "NaN" and make the whole run unsubmittable.
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
       this.queue(INPUT_PRESS_AUTO);

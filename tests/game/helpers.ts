@@ -5,7 +5,8 @@
 import { planBot } from "@/game/bot";
 import * as constants from "@/game/constants";
 import { AIM_CLAMP, MAX_RUN_TICKS } from "@/game/constants";
-import { PALETTES, getLevel } from "@/game/generator";
+import { addDays } from "@/game/day";
+import { PALETTES, generateLevel, getLevel } from "@/game/generator";
 import { type Anchor, type Checkpoint, type Level, type Ring, type Solid, indexLevel } from "@/game/level";
 import { InputFeeder, decodeInputs, encodeInputs, simulateRun } from "@/game/replay";
 import {
@@ -331,8 +332,17 @@ export interface GoldenFile {
   note: string;
   simVersion: number;
   constants: Record<string, number>;
+  /** One digest over the geometry of many cities in a row: links to any of them have to keep replaying. */
+  cities: { from: string; days: number; geometry: string };
   courses: GoldenCourse[];
   runs: GoldenRun[];
+}
+
+/** (Not `getLevel`: this many would push everything else out of its cache.) */
+export function citiesDigest(from: string, days: number): string {
+  const all: string[] = [];
+  for (let i = 0; i < days; i++) all.push(courseDigests(generateLevel(addDays(from, i))).geometry);
+  return digest(all.join());
 }
 
 export function goldenCourse(day: string): GoldenCourse {

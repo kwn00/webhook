@@ -34,6 +34,11 @@
     "STREET_Y": 1500,
     "TICK_RATE": 120
   },
+  "cities": {
+    "from": "2026-12-19",
+    "days": 400,
+    "geometry": "0e65f4a75226f2"
+  },
   "courses": [
     {
       "day": "2026-12-19",

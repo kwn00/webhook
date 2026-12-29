@@ -3,7 +3,7 @@
  * runs per course (bot prefix + random inputs) that reach falls, respawns,
  * presses during the respawn freeze and other paths the bot never plays.
  *
- * Leaderboard ghosts are stored as input logs and re-simulated, so ANY change
+ * Ghosts are stored and sent around (challenge links) as input logs and re-simulated, so ANY change
  * to physics (sim.ts, constants.ts) or course geometry (generator.ts, rng.ts,
  * level.ts) that alters these numbers breaks every stored run. Such a change
  * MUST bump SIM_VERSION in src/game/constants.ts and regenerate the fixtures
@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SIM_VERSION } from "@/game/constants";
+import { FIRST_DAY } from "@/game/day";
 import { getLevel } from "@/game/generator";
 import { decodeInputs } from "@/game/replay";
 import {
@@ -20,6 +21,7 @@ import {
   GOLDEN_RUN_FIELDS,
   type GoldenFile,
   type PathCoverage,
+  citiesDigest,
   goldenCourse,
   goldenRecord,
   pathCoverage,
@@ -52,6 +54,12 @@ describe("golden replays", () => {
     const now = goldenCourse(day);
     expect(now.geometry, `course geometry for ${day} changed; ${BUMP}`).toBe(stored.geometry);
     expect(now.look, `cosmetic look of ${day} changed (no SIM_VERSION bump needed): run \`npm run test:golden\``).toBe(stored.look);
+  });
+
+  it("every city people may have links to is unchanged", () => {
+    const { from, days, geometry } = golden.cities;
+    expect([from, days]).toEqual([FIRST_DAY, 400]);
+    expect(citiesDigest(from, days), `the geometry of a city from ${from} on changed; ${BUMP}`).toBe(geometry);
   });
 
   it.each(golden.runs.map((r) => [r.day, r.label, r] as const))("%s %s replays bit-exactly", (day, label, stored) => {
