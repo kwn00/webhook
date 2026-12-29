@@ -58,15 +58,15 @@ export function dayNumber(day: string): number {
 }
 
 /**
- * Whether a run on `day` may still be submitted at time `now`.
- * Today's course is always open; yesterday's stays open for a short grace
- * window after the reset so a run started before midnight still counts.
+ * Whether a finish on `day` at time `now` counts as made on the day itself (for
+ * the streak). Yesterday's still does for a short while after the reset, so a
+ * run started before midnight is not lost.
  */
-export const SUBMIT_GRACE_MS = 15 * 60 * 1000;
-export function isSubmittableDay(day: string, now: number = Date.now()): boolean {
+export const LIVE_GRACE_MS = 15 * 60 * 1000;
+export function isLiveDay(day: string, now: number = Date.now()): boolean {
   if (!isValidDayKey(day)) return false;
   const today = todayKey(now);
   if (day === today) return true;
-  if (day === addDays(today, -1)) return now - dayStartMs(today) <= SUBMIT_GRACE_MS;
+  if (day === addDays(today, -1)) return now - dayStartMs(today) <= LIVE_GRACE_MS;
   return false;
 }

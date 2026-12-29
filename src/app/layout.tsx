@@ -20,16 +20,17 @@ const mono = JetBrains_Mono({
 
 const TITLE = "WEBHOOK — 네온 그래플링 스피드런";
 const DESCRIPTION =
-  "네온 도시 옥상 사이로 줄을 걸고 날아다니는 그래플링 스윙 스피드런. 매일 00시(KST) 새로 생성되는 도시에서 고스트와 경주하고 리더보드에 도전하세요.";
+  "네온 도시 옥상 사이로 줄을 걸고 날아다니는 그래플링 스윙 스피드런. 매일 00시(KST) 새로 생성되는 도시에서 친구의 고스트와 경주하세요.";
 
-const SITE_HOST = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+/** A branch deployment has to point at its own pictures: production may not have them yet. */
+const SITE_HOST = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : (process.env.VERCEL_BRANCH_URL ?? process.env.VERCEL_URL);
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_HOST ? `https://${SITE_HOST}` : "http://localhost:3000"),
   title: TITLE,
   description: DESCRIPTION,
   applicationName: "WEBHOOK",
-  keywords: ["WEBHOOK", "그래플링", "스피드런", "네온", "데일리 챌린지", "고스트 리더보드", "grappling hook", "speedrun"],
+  keywords: ["WEBHOOK", "그래플링", "스피드런", "네온", "데일리 챌린지", "고스트 레이스", "grappling hook", "speedrun"],
   openGraph: {
     type: "website",
     siteName: "WEBHOOK",

@@ -149,6 +149,19 @@ const TIPS: Tip[] = [
     ),
   },
   {
+    title: "howto.duel.t",
+    body: "howto.duel.b",
+    art: (
+      <>
+        <path className={PATH} d="M8 58 Q34 14 60 40 T112 22" />
+        <circle className={styles.ghost} cx="62" cy="42" r="5" />
+        <circle className={P} cx="82" cy="50" r="5" />
+        <path className={ACC} d="M22 14 h26 v16 h-26 z M22 14 l13 9 13 -9" />
+        <path className={styles.speed} d="M54 58 h14 M50 64 h20" />
+      </>
+    ),
+  },
+  {
     title: "howto.daily.t",
     body: "howto.daily.b",
     art: (

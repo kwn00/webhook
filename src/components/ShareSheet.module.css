@@ -1,0 +1,144 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px 20px;
+  align-items: center;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  aspect-ratio: 1200 / 630;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-align: center;
+  background:
+    radial-gradient(90% 90% at 50% 110%, color-mix(in srgb, var(--c2) 45%, transparent), transparent),
+    linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+}
+
+.cardDay {
+  font-family: var(--ff-display);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--c3);
+}
+
+.cardTime {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--ff-mono);
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #fff;
+  text-shadow: 0 0 20px var(--c1);
+}
+
+.cardName {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.side {
+  display: grid;
+  gap: 6px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--fg-faint);
+}
+
+/* 16px: anything smaller makes iPhones zoom into the field. */
+.input,
+.manual textarea {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 16px;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(8, 6, 20, 0.6);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.hint,
+.note {
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.hint[data-error] {
+  color: #ff8aa0;
+}
+
+.note {
+  font-weight: 600;
+  color: var(--c3);
+}
+
+.manual {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.manual textarea {
+  padding: 8px 12px;
+  font-size: 16px;
+  font-weight: 400;
+  resize: none;
+  -webkit-touch-callout: default;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .footer {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+}
+
+@media (max-height: 460px) {
+  .card {
+    aspect-ratio: auto;
+    min-height: 130px;
+  }
+  .cardTime {
+    font-size: 34px;
+  }
+  /* The keyboard of a phone held sideways takes half the screen: only the name matters now. */
+  .layout:has(.input:focus) {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .layout:has(.input:focus) .card {
+    display: none;
+  }
+}

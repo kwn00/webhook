@@ -6,6 +6,7 @@
 import { SIM_VERSION } from "@/game/constants";
 import { addDays, isValidDayKey } from "@/game/day";
 import { MEDALS, type Medal } from "@/game/pace";
+import { write } from "./storage";
 
 export interface DayRecord {
   /** Best time (ms). */
@@ -101,16 +102,11 @@ export function mergeHistory(history: History, other: History): History {
 
 /** Writes the book. Another tab may have written meanwhile, so what is stored is merged in, never replaced. */
 export function saveHistory(book: History): void {
-  const s = store();
-  if (!s) return;
+  if (!store()) return;
   const history = mergeHistory(book, loadHistory());
   const days = Object.keys(history).sort();
   const kept = days.length > KEEP ? Object.fromEntries(days.slice(-KEEP).map((d) => [d, history[d]])) : history;
-  try {
-    s.setItem(HISTORY_KEY, JSON.stringify(kept));
-  } catch {
-    // Quota / disabled storage: the record book still lives for this session.
-  }
+  write(HISTORY_KEY, JSON.stringify(kept));
 }
 
 export interface Streak {

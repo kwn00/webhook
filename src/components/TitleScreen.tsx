@@ -1,19 +1,19 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
-import type { LeaderboardResponse, MeResponse } from "@/client/api";
-import type { Challenge } from "@/client/challenge";
 import { serverNow } from "@/client/clock";
 import { type History, streakOf } from "@/client/history";
+import { type Rival, lookalikes, rivalId, shortTag } from "@/client/rivals";
+import { type Target, gapTo } from "@/client/target";
 import { FIRST_DAY, addDays, dayNumber, dayStartMs } from "@/game/day";
 import type { Level } from "@/game/level";
 import { MEDALS, type Medal, type Pace } from "@/game/pace";
 import { formatTime } from "@/game/replay";
-import { formatCountdown, formatGoal } from "./format";
-import { EditIcon, GearIcon, HelpIcon, HomeIcon, MedalIcon, PlayIcon, SwordsIcon, TrophyIcon, WeatherIcon } from "./icons";
+import type { OpenedLink } from "@/share/address";
+import { formatCountdown, formatGap, formatGoal } from "./format";
+import { EyeIcon, GearIcon, HelpIcon, HomeIcon, MedalIcon, PlayIcon, SwordsIcon, TrophyIcon, WeatherIcon } from "./icons";
 import styles from "./TitleScreen.module.css";
 import { useUi } from "./UiContext";
-import type { Remote } from "./useRemote";
 
 interface TitleScreenProps {
   banner: ReactNode;
@@ -21,33 +21,42 @@ interface TitleScreenProps {
   /** Newest city, which may not be the one on screen. */
   today: string;
   archive: boolean;
-  /** The player's best here (device and server), and its medal. */
+  /** The player's best here, and its medal. */
   bestMs: number | null;
   medal: Medal | null;
   /** Medal times, empty until known. */
   paces: readonly Pace[];
-  me: Remote<MeResponse>;
-  top: Remote<LeaderboardResponse>;
-  playerId: string;
-  name: string | null;
+  rivals: readonly Rival[];
+  /** What to go for next, and how it is called. */
+  next: Target | null;
+  nextName: string | null;
   history: History;
-  /** A challenge link is open; `data` is null while its run loads. */
-  challenge: { data: Challenge | null } | null;
+  /** The run of the link that is open. */
+  challenge: Rival | null;
+  /** Why the link that was opened carries no run to race. */
+  problem: OpenedLink["problem"];
+  /** No ghost can be seen, so the challenger's cannot either. */
+  ghostsOff: boolean;
   /** The day has changed since this city was loaded. */
   newCity: boolean;
   onPlay(): void;
   onWatchPace(pace: Pace): void;
   onCity(day: string): void;
-  onLeaderboard(): void;
+  onRecords(): void;
+  onSend(): void;
+  onWatchChallenge(): void;
+  onGhostsOn(): void;
   onHowTo(): void;
   onSettings(): void;
-  onEditName(): void;
   onToday(): void;
 }
 
 export function TitleScreen(props: TitleScreenProps) {
   const { level, archive, challenge } = props;
   const { t, touch } = useUi();
+  /** The challenge is still to be won. */
+  const duel = challenge !== null && (props.bestMs === null || props.bestMs >= challenge.timeMs);
+  const linked = challenge !== null || props.problem !== null;
   const n = dayNumber(level.day);
   const p = level.palette;
   const swatches = [p.primary, p.secondary, p.accent, ...p.windows.filter((c) => c !== p.primary && c !== p.secondary && c !== p.accent)].slice(0, 5);
@@ -98,8 +107,8 @@ export function TitleScreen(props: TitleScreenProps) {
 
         <div className={styles.playRow}>
           <button type="button" className={`btn btn-primary btn-lg ${styles.play}`} onClick={props.onPlay}>
-            {challenge ? <SwordsIcon /> : <PlayIcon />}
-            {t(challenge ? "challenge.accept" : "title.play")}
+            {duel ? <SwordsIcon /> : <PlayIcon />}
+            {t(duel ? "challenge.accept" : "title.play")}
           </button>
           <CityStrip {...props} />
           {!touch && <span className={styles.pressHint}>{t("title.pressStart")}</span>}
@@ -107,13 +116,14 @@ export function TitleScreen(props: TitleScreenProps) {
       </div>
 
       <aside className={styles.side}>
-        {challenge && <ChallengeCard challenge={challenge.data} />}
+        {linked && <ChallengeCard {...props} />}
         <BestCard {...props} />
-        {!challenge && <TopCard {...props} />}
+        {/* (Not beside a challenge: a phone held sideways has no room for three cards.) */}
+        {!linked && (props.rivals.length > 0 || props.bestMs !== null) && <RivalsCard {...props} />}
         <nav className={styles.menu}>
-          <button type="button" className="btn" onClick={props.onLeaderboard}>
+          <button type="button" className="btn" onClick={props.onRecords}>
             <TrophyIcon />
-            {t("title.leaderboard")}
+            {t("rec.title")}
           </button>
           <button type="button" className="btn" onClick={props.onHowTo}>
             <HelpIcon />
@@ -124,17 +134,6 @@ export function TitleScreen(props: TitleScreenProps) {
             {t("title.settings")}
           </button>
         </nav>
-        <div className={styles.footerRow}>
-          <button
-            type="button"
-            className={`chip ${styles.nameChip}`}
-            onClick={props.onEditName}
-            aria-label={props.name ? `${props.name} · ${t("name.edit")}` : undefined}
-          >
-            <span className={styles.nameText}>{props.name ?? t("name.set")}</span>
-            <EditIcon />
-          </button>
-        </div>
       </aside>
     </div>
   );
@@ -199,24 +198,19 @@ function CityStrip({ level, today, history, onCity }: TitleScreenProps) {
   );
 }
 
-function BestCard({ bestMs, medal, paces, me, onWatchPace }: TitleScreenProps) {
+function BestCard({ bestMs, medal, paces, next, nextName, onWatchPace }: TitleScreenProps) {
   const { t } = useUi();
-  const rank = me.data?.rank ?? null;
   const earned = medal ? MEDALS.indexOf(medal) : -1;
   return (
     <section className={`glass ${styles.best}`}>
       <span className={styles.label}>{t("title.myBest")}</span>
       <span className={`mono ${styles.bestTime}`}>{bestMs !== null ? formatTime(bestMs) : "—"}</span>
       <span className={styles.bestRank}>
-        {me.loading && !me.data ? (
-          <span className="spinner" />
-        ) : me.data && rank !== null ? (
-          t("title.rank", { rank, total: me.data.total })
-        ) : me.error && !me.data && bestMs !== null ? null : bestMs !== null ? (
-          t("title.unranked")
-        ) : (
-          t("title.noBest")
-        )}
+        {bestMs === null
+          ? t("title.noBest")
+          : next === null
+            ? medal === "neon" && t("goal.medalsDone")
+            : t(next.kind === "pace" ? "goal.medal" : "goal.rival", { medal: nextName ?? "", name: nextName ?? "", gap: formatGap(gapTo(next, bestMs)) })}
       </span>
       {/* The row keeps its height while the times are computed, so nothing jumps. */}
       <div className={styles.medals}>
@@ -241,8 +235,11 @@ function BestCard({ bestMs, medal, paces, me, onWatchPace }: TitleScreenProps) {
   );
 }
 
-function ChallengeCard({ challenge }: { challenge: Challenge | null }) {
+/** The link that was opened: whose run it is and how the player stands, or what is wrong with it. */
+function ChallengeCard({ challenge, problem, bestMs, ghostsOff, onWatchChallenge, onSend, onGhostsOn }: TitleScreenProps) {
   const { t } = useUi();
+  const name = challenge?.name ?? t("challenge.nameless");
+  const lead = challenge && bestMs !== null ? challenge.timeMs - bestMs : null;
   return (
     <section className={`glass ${styles.challenge}`}>
       <span className={styles.label}>
@@ -250,42 +247,83 @@ function ChallengeCard({ challenge }: { challenge: Challenge | null }) {
       </span>
       {challenge ? (
         <>
-          <span className={`mono ${styles.challengeTime}`}>{formatTime(challenge.timeMs)}</span>
-          <span className={styles.challengeName}>{t("challenge.from", { name: challenge.name })}</span>
+          <div className={styles.between}>
+            <span className={`mono ${styles.challengeTime}`}>{formatTime(challenge.timeMs)}</span>
+            <button type="button" className="icon-btn" onClick={onWatchChallenge} aria-label={t("rec.watch", { name })} title={t("rec.watch", { name })}>
+              <EyeIcon />
+            </button>
+          </div>
+          <span className={styles.challengeName}>{t("challenge.from", { name })}</span>
+          {lead !== null && (
+            <div className={styles.between}>
+              <span className={styles.standing} data-ahead={lead > 0 || undefined}>
+                {lead > 0 ? t("challenge.ahead", { gap: formatGap(lead) }) : lead === 0 ? t("challenge.tie", { name }) : t("challenge.faster", { gap: formatGap(lead) })}
+              </span>
+              {lead >= 0 && (
+                <button type="button" className="btn btn-sm" onClick={onSend}>
+                  {t("challenge.reply")}
+                </button>
+              )}
+            </div>
+          )}
+          {ghostsOff && (
+            <div className={styles.between}>
+              <span className={styles.standing}>{t("challenge.ghostsOff")}</span>
+              <button type="button" className="btn btn-sm" onClick={onGhostsOn}>
+                {t("challenge.ghostsOn")}
+              </button>
+            </div>
+          )}
         </>
       ) : (
-        <span className={styles.topNote}>
-          <span className="spinner" /> {t("challenge.loading")}
-        </span>
+        problem && <p className={styles.problem}>{t(problem === "broken" ? "challenge.broken" : problem === "early" ? "challenge.early" : "challenge.outdated")}</p>
       )}
     </section>
   );
 }
 
-function TopCard({ top, playerId, archive }: TitleScreenProps) {
+const RIVAL_ROWS = 3;
+
+/** The friends whose challenge was opened on this device, around the player's own best. */
+function RivalsCard({ rivals, bestMs, onSend }: TitleScreenProps) {
   const { t } = useUi();
-  const entries = top.data?.entries.slice(0, 3);
+  const twins = lookalikes(rivals);
+  const rows = rivals.map((r) => ({ id: rivalId(r), name: r.name ?? t("challenge.nameless"), tag: twins.has(rivalId(r)) ? shortTag(r) : null, ms: r.timeMs }));
+  if (bestMs !== null) {
+    // (After a friend with the same time, who was not beaten.)
+    const at = rows.filter((r) => r.ms <= bestMs).length;
+    rows.splice(at, 0, { id: "own", name: t("rec.you"), tag: null, ms: bestMs });
+  }
+  const own = Math.max(0, rows.findIndex((r) => r.id === "own"));
+  const from = Math.max(0, Math.min(own - 1, rows.length - RIVAL_ROWS));
   return (
     <section className={`glass ${styles.top}`}>
-      <span className={styles.label}>{t("title.top")}</span>
-      {entries && entries.length > 0 ? (
-        <ol className={styles.topList}>
-          {entries.map((e) => (
-            <li key={e.playerId} className={e.playerId === playerId ? styles.mine : undefined}>
-              <span className={styles.medal} data-rank={e.rank}>
-                {e.rank}
+      <div className={styles.between}>
+        <span className={styles.label}>{t("title.rivals")}</span>
+        {bestMs !== null && (
+          <button type="button" className="chip" onClick={onSend}>
+            <SwordsIcon />
+            {t("challenge.send")}
+          </button>
+        )}
+      </div>
+      {rivals.length > 0 ? (
+        <ol className={styles.topList} start={from + 1}>
+          {rows.slice(from, from + RIVAL_ROWS).map((r, i) => (
+            <li key={r.id} className={r.id === "own" ? styles.mine : undefined}>
+              <span className={styles.medal} data-rank={from + i + 1}>
+                {from + i + 1}
               </span>
-              <span className={styles.topName}>{e.name}</span>
-              <span className="mono">{formatTime(e.timeMs)}</span>
+              <span className={styles.topName}>
+                {r.name}
+                {r.tag && <small className="mono"> {r.tag}</small>}
+              </span>
+              <span className="mono">{formatTime(r.ms)}</span>
             </li>
           ))}
         </ol>
-      ) : top.loading ? (
-        <div className={styles.topNote}>
-          <span className="spinner" />
-        </div>
       ) : (
-        <div className={styles.topNote}>{t(top.error ? "title.topError" : archive ? "title.topEmptyPast" : "title.topEmpty")}</div>
+        <p className={styles.topNote}>{t("title.rivalsEmpty")}</p>
       )}
     </section>
   );

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   FIRST_DAY,
-  SUBMIT_GRACE_MS,
+  LIVE_GRACE_MS,
   addDays,
   dayKeyAt,
   dayNumber,
   dayStartMs,
-  isSubmittableDay,
+  isLiveDay,
   isValidDayKey,
   msUntilReset,
   todayKey,
@@ -140,36 +140,36 @@ describe("msUntilReset", () => {
   });
 });
 
-describe("isSubmittableDay", () => {
+describe("isLiveDay", () => {
   const reset = at("2026-12-19T15:00:00Z"); // 2026-12-20 00:00 KST
 
   it("accepts today's course at any time of the day", () => {
-    expect(isSubmittableDay("2026-12-20", reset)).toBe(true);
-    expect(isSubmittableDay("2026-12-20", reset + DAY_MS - 1)).toBe(true);
-    expect(isSubmittableDay("2026-12-19", reset - 1)).toBe(true);
+    expect(isLiveDay("2026-12-20", reset)).toBe(true);
+    expect(isLiveDay("2026-12-20", reset + DAY_MS - 1)).toBe(true);
+    expect(isLiveDay("2026-12-19", reset - 1)).toBe(true);
   });
 
   it("keeps yesterday open for exactly the 15 minute grace window", () => {
-    expect(SUBMIT_GRACE_MS).toBe(15 * 60 * 1000);
-    expect(isSubmittableDay("2026-12-19", reset)).toBe(true);
-    expect(isSubmittableDay("2026-12-19", reset + 14 * 60_000)).toBe(true);
-    expect(isSubmittableDay("2026-12-19", reset + SUBMIT_GRACE_MS)).toBe(true);
-    expect(isSubmittableDay("2026-12-19", reset + SUBMIT_GRACE_MS + 1)).toBe(false);
-    expect(isSubmittableDay("2026-12-19", reset + 3_600_000)).toBe(false);
+    expect(LIVE_GRACE_MS).toBe(15 * 60 * 1000);
+    expect(isLiveDay("2026-12-19", reset)).toBe(true);
+    expect(isLiveDay("2026-12-19", reset + 14 * 60_000)).toBe(true);
+    expect(isLiveDay("2026-12-19", reset + LIVE_GRACE_MS)).toBe(true);
+    expect(isLiveDay("2026-12-19", reset + LIVE_GRACE_MS + 1)).toBe(false);
+    expect(isLiveDay("2026-12-19", reset + 3_600_000)).toBe(false);
   });
 
   it("rejects older, future and malformed days", () => {
-    expect(isSubmittableDay("2026-12-18", reset)).toBe(false);
-    expect(isSubmittableDay("2026-12-21", reset)).toBe(false);
-    expect(isSubmittableDay("2026-12-21", reset + DAY_MS - 1)).toBe(false);
-    expect(isSubmittableDay("2026-12-20 ", reset)).toBe(false);
-    expect(isSubmittableDay("2026-02-30", reset)).toBe(false);
+    expect(isLiveDay("2026-12-18", reset)).toBe(false);
+    expect(isLiveDay("2026-12-21", reset)).toBe(false);
+    expect(isLiveDay("2026-12-21", reset + DAY_MS - 1)).toBe(false);
+    expect(isLiveDay("2026-12-20 ", reset)).toBe(false);
+    expect(isLiveDay("2026-02-30", reset)).toBe(false);
   });
 
   it("works across a year boundary", () => {
     const newYear = at("2026-12-31T15:00:00Z");
-    expect(isSubmittableDay("2027-01-01", newYear)).toBe(true);
-    expect(isSubmittableDay("2026-12-31", newYear + SUBMIT_GRACE_MS)).toBe(true);
-    expect(isSubmittableDay("2026-12-31", newYear + SUBMIT_GRACE_MS + 1)).toBe(false);
+    expect(isLiveDay("2027-01-01", newYear)).toBe(true);
+    expect(isLiveDay("2026-12-31", newYear + LIVE_GRACE_MS)).toBe(true);
+    expect(isLiveDay("2026-12-31", newYear + LIVE_GRACE_MS + 1)).toBe(false);
   });
 });

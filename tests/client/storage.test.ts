@@ -116,13 +116,13 @@ describe("local bests", () => {
 
   it("are pruned by when they were saved, never the one just written", async () => {
     const s = await visit();
-    const days = Array.from({ length: 200 }, (_, i) => addDays("2027-01-01", i));
+    const days = Array.from({ length: 400 }, (_, i) => addDays("2027-01-01", i));
     for (const day of days) {
       vi.advanceTimersByTime(1000);
       s.saveLocalBest(day, best(20000));
     }
     const kept = (): number => [...disk.data.keys()].filter((k) => k.startsWith("webhook:pb:")).length;
-    expect(kept()).toBe(120);
+    expect(kept()).toBe(365);
     expect(s.getLocalBest(days[0])).toBeNull();
     // Archive practice on two of the oldest days: both stay, day after day.
     for (const old of ["2026-12-19", "2026-12-20"]) {
@@ -130,11 +130,11 @@ describe("local bests", () => {
       s.saveLocalBest(old, best(30000));
     }
     vi.advanceTimersByTime(1000);
-    s.saveLocalBest(addDays("2027-01-01", 200), best(20000));
+    s.saveLocalBest(addDays("2027-01-01", 400), best(20000));
     expect(s.getLocalBest("2026-12-19")?.timeMs).toBe(30000);
     expect(s.getLocalBest("2026-12-20")?.timeMs).toBe(30000);
-    expect(s.getLocalBest(days[199])?.timeMs).toBe(20000);
-    expect(kept()).toBe(120);
+    expect(s.getLocalBest(days[399])?.timeMs).toBe(20000);
+    expect(kept()).toBe(365);
   });
 
   it("make room for each other when the storage is full, the useless and the oldest first", async () => {

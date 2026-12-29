@@ -3,7 +3,7 @@ import "server-only";
 /**
  * Per-instance fixed-window limiter keyed by client address. Fluid Compute
  * reuses function instances, so this caps bursts from one client cheaply; it
- * is not a global limit (the database also rate-limits per player).
+ * is not a global limit.
  */
 export class WindowLimiter {
   /** Ordered by window start: a key that starts a new window moves to the end. */
@@ -33,13 +33,13 @@ export class WindowLimiter {
 }
 
 /**
- * Reads that reach the database, i.e. those the CDN has no copy of. Generous:
- * mobile carriers put many players behind one address.
+ * Link previews: a replay for the title, a picture. Generous, because a messenger fetches the previews of all its
+ * users from a few addresses, and one that is refused may stay without its time for good.
  */
-const reads = new WindowLimiter(240, 60_000);
+const previews = new WindowLimiter(240, 60_000);
 
-export function mayRead(headers: Headers): boolean {
-  return reads.take(clientKey(headers));
+export function mayPreview(headers: Headers): boolean {
+  return previews.take(clientKey(headers));
 }
 
 /** Best-effort client address from Vercel's proxy headers, as a limiter key. */

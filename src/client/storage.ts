@@ -1,4 +1,7 @@
-/** Browser persistence: settings, per-day local personal bests, what the device can draw, UI markers. SSR-safe. */
+/**
+ * Browser persistence: settings, per-day personal bests, what the device can draw, UI markers. The browser is the
+ * only place the player's records exist, so when it is full, runs received from others go first. SSR-safe.
+ */
 import { SIM_VERSION } from "@/game/constants";
 import type { Detail } from "./render/governor";
 import { DEFAULT_SETTINGS, type Quality, type Settings } from "./types";
@@ -7,8 +10,9 @@ const PREFIX = "webhook:";
 const SETTINGS_KEY = `${PREFIX}settings`;
 const DETAIL_KEY = `${PREFIX}detail`;
 const PB_PREFIX = `${PREFIX}pb:`;
-/** Local bests kept (a few KB each). */
-const PB_KEEP = 120;
+export const RIVALS_PREFIX = `${PREFIX}rivals:`;
+/** Local bests kept (about a KB each). */
+const PB_KEEP = 365;
 
 function store(): Storage | null {
   try {
@@ -24,7 +28,7 @@ function store(): Storage | null {
  */
 const unsaved = new Map<string, string>();
 
-function read(key: string): string | null {
+export function read(key: string): string | null {
   try {
     return unsaved.get(key) ?? store()?.getItem(key) ?? null;
   } catch {
@@ -41,11 +45,11 @@ function readJson(key: string): unknown {
 }
 
 /**
- * Write, or keep for this page only. When the quota is exhausted, the local bests saved longest ago
- * (never `key` itself) are dropped one at a time until the value fits, so a new PB or a settings change
- * is not lost to stale data.
+ * Write, or keep for this page only. When the quota is exhausted, received runs (oldest day first) and then the
+ * local bests saved longest ago are dropped one at a time until the value fits, never `key` itself. A received
+ * run never costs a best.
  */
-function write(key: string, raw: string): void {
+export function write(key: string, raw: string): void {
   if (typeof window === "undefined") return;
   const s = store();
   while (s) {
@@ -55,7 +59,7 @@ function write(key: string, raw: string): void {
       return;
     } catch (err) {
       // Quota exceeded: make room if we can. Anything else (storage disabled...) is final.
-      if (!isQuotaError(err) || !dropPbs(s, key, 1)) break;
+      if (!isQuotaError(err) || !(dropRivals(s, key) || (!key.startsWith(RIVALS_PREFIX) && dropPbs(s, key, 1)))) break;
     }
   }
   unsaved.set(key, raw);
@@ -71,13 +75,62 @@ function isQuotaError(err: unknown): boolean {
   return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22;
 }
 
-function pbKeys(s: Storage): string[] {
+function keysIn(s: Storage, prefix: string): string[] {
   const keys: string[] = [];
   for (let i = 0; i < s.length; i++) {
     const k = s.key(i);
-    if (k?.startsWith(PB_PREFIX)) keys.push(k);
+    if (k?.startsWith(prefix)) keys.push(k);
   }
   return keys;
+}
+
+const pbKeys = (s: Storage) => keysIn(s, PB_PREFIX);
+
+/** Stored keys that start with `prefix`. */
+export function keysOf(prefix: string): string[] {
+  try {
+    const s = store();
+    return s ? keysIn(s, prefix) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function forget(key: string): void {
+  unsaved.delete(key);
+  try {
+    store()?.removeItem(key);
+  } catch {
+    // Storage disabled: there was nothing in it.
+  }
+}
+
+/** Whether what is written now will still be there on the next visit. */
+export function canKeep(): boolean {
+  try {
+    const s = store();
+    if (!s) return false;
+    s.setItem(`${PREFIX}probe`, "1");
+    s.removeItem(`${PREFIX}probe`);
+    return true;
+  } catch (err) {
+    // Full is not the same as switched off: there is room to be made.
+    return isQuotaError(err) && keysOf(PREFIX).length > 0;
+  }
+}
+
+/** Forget the runs received for the oldest day, but never `keep`. False when there were none. */
+function dropRivals(s: Storage, keep: string): boolean {
+  try {
+    const oldest = keysIn(s, RIVALS_PREFIX)
+      .filter((k) => k !== keep)
+      .sort()[0];
+    if (oldest === undefined) return false;
+    s.removeItem(oldest);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** When a stored local best was saved; 0 when it is no longer valid. */
@@ -272,12 +325,7 @@ export function saveDetail(detail: Detail): void {
 }
 
 export function clearDetail(): void {
-  unsaved.delete(DETAIL_KEY);
-  try {
-    store()?.removeItem(DETAIL_KEY);
-  } catch {
-    // Storage disabled: there was nothing in it.
-  }
+  forget(DETAIL_KEY);
 }
 
 /** A small UI marker (a dismissed notice, "coached", ...); null when never saved. `name` shares its namespace with the keys above. */

@@ -3,7 +3,6 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useId } from "react";
 import { LANGS, type Lang } from "@/client/i18n";
 import type { Quality, Settings } from "@/client/types";
-import { EditIcon } from "./icons";
 import { Modal } from "./Modal";
 import styles from "./SettingsOverlay.module.css";
 import { useUi } from "./UiContext";
@@ -14,12 +13,10 @@ const LANG_LABEL: Record<Lang, string> = { ko: "한국어", en: "English" };
 interface SettingsOverlayProps {
   settings: Settings;
   onChange(next: Settings): void;
-  name: string | null;
-  onEditName(): void;
   onClose(): void;
 }
 
-export function SettingsOverlay({ settings, onChange, name, onEditName, onClose }: SettingsOverlayProps) {
+export function SettingsOverlay({ settings, onChange, onClose }: SettingsOverlayProps) {
   const { t } = useUi();
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const volumePct = Math.round(settings.volume * 100);
@@ -96,17 +93,6 @@ export function SettingsOverlay({ settings, onChange, name, onEditName, onClose 
               onChange={(v) => set("lang", v)}
             />
           </Row>
-        </section>
-
-        <section className={styles.section}>
-          <h3>{t("settings.nickname")}</h3>
-          <div className={styles.row}>
-            <span className={styles.name}>{name ?? "—"}</span>
-            <button type="button" className="btn btn-sm" onClick={onEditName}>
-              <EditIcon />
-              {t(name ? "name.edit" : "name.set")}
-            </button>
-          </div>
         </section>
       </div>
     </Modal>

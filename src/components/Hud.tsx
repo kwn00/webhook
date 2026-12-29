@@ -30,7 +30,7 @@ interface HudProps {
   gameRef: RefObject<Game | null>;
   level: Level;
   /** Runs of this city are not ranked (any more). */
-  unranked: boolean;
+  past: boolean;
   /** The time to beat, shown before the start. */
   goal: string | null;
   finish: FinishBanner | null;
@@ -43,7 +43,7 @@ interface HudProps {
  * Live run HUD. Numbers come from `game.getHud()` every animation frame and are
  * written straight to the DOM (no React state per frame).
  */
-export function Hud({ gameRef, level, unranked, goal, finish, onPause, onRestart, onRespawn }: HudProps) {
+export function Hud({ gameRef, level, past, goal, finish, onPause, onRestart, onRespawn }: HudProps) {
   const { t, touch } = useUi();
   const coachText = useEffectEvent((step: CoachStep) => t((step === "stuck" && !touch ? "coach.stuckKey" : `coach.${step}`) as MessageKey));
   const timerRef = useRef<HTMLDivElement>(null);
@@ -236,7 +236,7 @@ export function Hud({ gameRef, level, unranked, goal, finish, onPause, onRestart
         <div ref={goalRef} className={styles.goal} data-show="" hidden={goal === null}>
           {goal}
         </div>
-        {unranked && <div className={styles.archive}>{t("hud.archive")}</div>}
+        {past && <div className={styles.archive}>{t("hud.archive")}</div>}
         <div ref={coachRef} className={styles.coach} aria-hidden="true" />
         <div ref={resumeRef} className={styles.resume}>
           <span>{t("hud.resume")}</span>

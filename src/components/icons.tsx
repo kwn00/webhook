@@ -122,6 +122,15 @@ export function HelpIcon(p: IconProps) {
   );
 }
 
+export function CopyIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+    </Svg>
+  );
+}
+
 export function ShareIcon(p: IconProps) {
   return (
     <Svg {...p}>
@@ -131,31 +140,11 @@ export function ShareIcon(p: IconProps) {
   );
 }
 
-export function EditIcon(p: IconProps) {
-  return (
-    <Svg {...p}>
-      <path d="M4 20h4L19 9l-4-4L4 16z" />
-      <path d="M13.5 6.5l4 4" />
-    </Svg>
-  );
-}
-
 export function HomeIcon(p: IconProps) {
   return (
     <Svg {...p}>
       <path d="M4 11l8-7 8 7" />
       <path d="M6 10v10h12V10" />
-    </Svg>
-  );
-}
-
-export function HookIcon(p: IconProps) {
-  return (
-    <Svg {...p}>
-      <path d="M12 2v9" />
-      <path d="M12 11c-4 0-6 3-6 6a4 4 0 0 0 8 0" />
-      <path d="M12 11c4 0 6 3 6 6" />
-      <path d="M4.5 15.5L6 17l1.5-1.5M16.5 15.5L18 17l1.5-1.5" />
     </Svg>
   );
 }

@@ -122,8 +122,8 @@ export interface GhostSpec {
   id: string;
   name: string;
   color: string;
-  /** `pace`: an autopilot run (medal time); `challenge`: the sender of a challenge link. */
-  kind: "pb" | "leader" | "rival" | "pace" | "challenge";
+  /** `pace`: an autopilot run (medal time); `rival`: a friend's run; `challenge`: the one of the link that is open. */
+  kind: "pb" | "rival" | "pace" | "challenge";
   timeMs: number;
   /** Encoded inputs (replay wire format). */
   inputs: string;

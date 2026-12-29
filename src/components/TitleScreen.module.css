@@ -410,7 +410,33 @@
 }
 
 .challengeName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
+}
+
+.between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.standing {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.standing[data-ahead] {
+  font-weight: 700;
+  color: var(--good);
+}
+
+.problem {
+  font-size: 14px;
+  line-height: 1.4;
 }
 
 .top {
@@ -444,6 +470,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.topName small {
+  color: var(--fg-faint);
 }
 
 .medal {
@@ -503,23 +533,6 @@
 
 .menu :global(.btn) svg {
   font-size: 20px;
-}
-
-.footerRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.nameChip {
-  max-width: 100%;
-  color: var(--fg);
-}
-
-.nameText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ responsive */

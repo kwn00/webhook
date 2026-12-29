@@ -1,9 +1,10 @@
 /**
- * Anonymous player identity: a random player id plus a secret token that
- * proves ownership of that id to the leaderboard, and an optional nickname.
+ * Anonymous player identity: a random player id, of which a few bits go into challenge links (see `tagOf`), and an
+ * optional nickname. The token proved ownership to the former leaderboard; it is kept so that going back to that
+ * version finds it (docs/SHARE.md, chapter 7).
  *
- * The name rules (`sanitizeName` / `isValidName`) are shared with the server
- * validator, so this module must not touch browser APIs at module scope.
+ * The name rules (`sanitizeName` / `isValidName`) are shared with the link previews of the
+ * server, so this module must not touch browser APIs at module scope.
  */
 
 export interface Identity {
@@ -15,7 +16,7 @@ export interface Identity {
 export const NAME_MIN = 2;
 export const NAME_MAX = 16;
 
-const STORAGE_KEY = "webhook:identity";
+export const IDENTITY_KEY = "webhook:identity";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
@@ -105,7 +106,7 @@ function storage(): Storage | null {
 function load(): Identity | null {
   try {
     // Reading throws as well when the browser's storage file is damaged.
-    const raw = storage()?.getItem(STORAGE_KEY);
+    const raw = storage()?.getItem(IDENTITY_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Identity>;
     if (typeof v.playerId !== "string" || !isValidPlayerId(v.playerId)) return null;
@@ -119,7 +120,7 @@ function load(): Identity | null {
 
 function persist(id: Identity): void {
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(id));
+    storage()?.setItem(IDENTITY_KEY, JSON.stringify(id));
   } catch {
     // Quota / disabled storage: the identity still lives for this session.
   }
@@ -144,9 +145,20 @@ export function getIdentity(): Identity {
   return { ...current };
 }
 
+/** Read again what is stored: another tab may have changed the name. */
+export function reloadIdentity(): Identity {
+  if (typeof window !== "undefined") current = load() ?? current;
+  return getIdentity();
+}
+
+/** Whether the next visit will be the same player. */
+export function isIdentityKept(): boolean {
+  return load()?.playerId === getIdentity().playerId;
+}
+
 /** Sanitizes and stores the nickname; invalid names clear it. */
 export function setPlayerName(name: string): Identity {
-  const next = { ...getIdentity(), name: isValidName(name) ? sanitizeName(name) : null };
+  const next = { ...reloadIdentity(), name: isValidName(name) ? sanitizeName(name) : null };
   if (typeof window === "undefined") return next;
   current = next;
   persist(current);

@@ -1,45 +1,36 @@
 /**
  * The one opponent that matters right now: the slowest run that still beats the player. It moves up one step
- * with every improvement and works the same on an empty board (medal runs) and on a busy one (the player
- * just above). Pure logic.
+ * with every improvement and works the same without friends (medal runs) as with a list of rivals. Pure logic.
  */
 import type { Medal, Pace } from "@/game/pace";
-import type { LeaderboardEntry } from "./api";
-import type { Challenge } from "./challenge";
+import { type Rival, rivalId } from "./rivals";
 
 export type Target =
   | { kind: "pace"; id: string; medal: Medal; timeMs: number; inputs: string }
-  | { kind: "player"; id: string; playerId: string; name: string; timeMs: number; rank: number }
-  /** The sender of the challenge link the player followed. */
-  | { kind: "challenge"; id: string; playerId: string; name: string; timeMs: number };
+  /** `challenge`: the run of the link that is open. The same run has the same id either way. */
+  | { kind: "rival" | "challenge"; id: string; name: string | null; timeMs: number; rival: Rival };
 
 interface TargetInput {
-  entries: readonly LeaderboardEntry[];
+  rivals: readonly Rival[];
   /** Medal runs, easiest first; empty while they are being computed. */
   paces: readonly Pace[];
   /** The player's best on this city, null before the first finish. */
   bestMs: number | null;
-  playerId: string;
   /** An open challenge stays the target until it is beaten. */
-  challenge?: Challenge | null;
+  challenge?: Rival | null;
 }
 
-export function nextTarget({ entries, paces, bestMs, playerId, challenge }: TargetInput): Target | null {
-  if (challenge && (bestMs === null || bestMs >= challenge.timeMs)) {
-    return { kind: "challenge", id: `challenge:${challenge.playerId}`, playerId: challenge.playerId, name: challenge.name, timeMs: challenge.timeMs };
-  }
+export function nextTarget({ rivals, paces, bestMs, challenge }: TargetInput): Target | null {
+  if (challenge && (bestMs === null || bestMs >= challenge.timeMs)) return rivalTarget(challenge, "challenge");
   if (bestMs === null) {
-    // Nobody to compare with yet: the easiest medal. (The leader would be out of sight after a second.)
+    // Nobody to compare with yet: the easiest medal. (The fastest would be out of sight after a second.)
     const p = paces[0];
     return p ? paceTarget(p) : null;
   }
   let best: Target | null = null;
   for (const p of paces) if (p.timeMs < bestMs && (!best || p.timeMs > best.timeMs)) best = paceTarget(p);
-  for (const e of entries) {
-    // An equal time was set earlier, so it still ranks above.
-    if (e.playerId === playerId || e.timeMs > bestMs) continue;
-    if (!best || e.timeMs >= best.timeMs) best = playerTarget(e);
-  }
+  // An equal time does not beat a friend.
+  for (const r of rivals) if (r.timeMs <= bestMs && (!best || r.timeMs >= best.timeMs)) best = rivalTarget(r);
   return best;
 }
 
@@ -48,18 +39,33 @@ export function paceTarget(p: Pace): Target {
   return { kind: "pace", id: `pace:${p.medal}`, medal: p.medal, timeMs: p.timeMs, inputs: p.inputs };
 }
 
-/** A leaderboard run as the opponent. */
-export function playerTarget(e: LeaderboardEntry): Target {
-  return { kind: "player", id: `player:${e.playerId}`, playerId: e.playerId, name: e.name, timeMs: e.timeMs, rank: e.rank };
+/** A friend's run as the opponent. */
+export function rivalTarget(r: Rival, kind: "rival" | "challenge" = "rival"): Target {
+  return { kind, id: rivalId(r), name: r.name, timeMs: r.timeMs, rival: r };
 }
 
-/** How much faster (ms) a time has to be to beat the target: a medal is earned with an equal time, a player has to be beaten. */
+/** How much faster (ms) a time has to be to beat the target: a medal is earned with an equal time, a friend has to be beaten. */
 export function gapTo(target: Target, timeMs: number): number {
   return target.kind === "pace" ? timeMs - target.timeMs : timeMs - target.timeMs + 1;
 }
 
-/** Rank a time would get on this list, or null when the list does not reach that far down. */
-export function rankFor(timeMs: number, entries: readonly LeaderboardEntry[], total: number): number | null {
-  const ahead = entries.filter((e) => e.timeMs <= timeMs).length;
-  return ahead < entries.length || entries.length >= total ? ahead + 1 : null;
+/**
+ * Who races along besides the player's own best: the target, whoever was switched on by hand, the open challenge
+ * and then the friends nearest in time, `max` in all. `switched`: what the player chose in the record book.
+ */
+export function pickGhosts(
+  { rivals, paces, bestMs, challenge, target }: TargetInput & { target: Target | null },
+  switched: Readonly<Record<string, boolean>>,
+  max: number,
+): Target[] {
+  const near = bestMs ?? challenge?.timeMs ?? 0;
+  const friends = [...rivals].sort((a, b) => Math.abs(a.timeMs - near) - Math.abs(b.timeMs - near)).map((r) => rivalTarget(r));
+  const everyone = [...paces.map(paceTarget), ...friends];
+  const wanted = [...(target ? [target] : []), ...everyone.filter((o) => switched[o.id]), ...(challenge ? [rivalTarget(challenge, "challenge")] : []), ...friends];
+  const out: Target[] = [];
+  for (const o of wanted) {
+    if (out.length >= max) break;
+    if (switched[o.id] !== false && !out.some((p) => p.id === o.id)) out.push(o);
+  }
+  return out;
 }
