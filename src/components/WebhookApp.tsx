@@ -479,7 +479,10 @@ export function WebhookApp() {
 
   /** With an unbeaten challenge open this accepts it, whoever was raced in between. */
   function playFromTitle() {
-    if (challenge && (bestMs === null || bestMs >= challenge.timeMs)) setChosen(null);
+    if (challenge && (bestMs === null || bestMs >= challenge.timeMs)) {
+      setChosen(null);
+      setInvited(null);
+    }
     play();
   }
 

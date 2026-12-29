@@ -64,7 +64,7 @@ export function pickGhosts(
   const near = bestMs ?? challenge?.timeMs ?? 0;
   const friends = [...rivals].sort((a, b) => Math.abs(a.timeMs - near) - Math.abs(b.timeMs - near)).map((r) => rivalTarget(r));
   const everyone = [...paces.map(paceTarget), ...friends];
-  const guest = everyone.filter((o) => o.id === invited);
+  const guest = everyone.filter((o) => o.id === invited && o.id !== target?.id);
   const first = target ? [target] : [];
   const wanted = [...(max === 1 ? [...guest, ...first] : [...first, ...guest]), ...everyone.filter((o) => switched[o.id]), ...(challenge ? [rivalTarget(challenge, "challenge")] : []), ...friends];
   const out: Target[] = [];

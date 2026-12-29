@@ -68,6 +68,9 @@ describe("ghosts to race", () => {
     expect(pick({}, { "pace:neon": true, "pace:gold": true }, 3, "rival:4")).toEqual(["rival:rival:2", "rival:rival:4", "pace:pace:gold"]);
     expect(pick({}, {}, 2, "pace:bronze")).toEqual(["rival:rival:2", "pace:pace:bronze"]);
     expect(pick({}, {}, 0, "rival:4")).toEqual([]);
+    // The target stays the target, also when it was the one that was asked.
+    const target = nextTarget({ rivals, paces, bestMs: 30_000 })!;
+    expect(pickGhosts({ rivals, paces, bestMs: 30_000, target }, {}, 1, target.id)[0]).toBe(target);
   });
 
   it("follow the switches of the record book", () => {
