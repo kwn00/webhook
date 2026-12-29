@@ -1,6 +1,6 @@
 /**
  * Procedural neon city. `generateLevel(day)` is a pure function of the day key,
- * so every client and the server validator build the exact same course.
+ * so everybody who opens a link builds the exact same course.
  */
 import { BUILDING_BOTTOM, COURSE_LENGTH, PLAYER_RADIUS, STREET_Y } from "./constants";
 import { dayNumber } from "./day";

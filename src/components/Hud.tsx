@@ -29,7 +29,7 @@ export interface FinishBanner {
 interface HudProps {
   gameRef: RefObject<Game | null>;
   level: Level;
-  /** Runs of this city are not ranked (any more). */
+  /** The city is not today's any more. */
   past: boolean;
   /** The time to beat, shown before the start. */
   goal: string | null;

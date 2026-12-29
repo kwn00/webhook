@@ -1,17 +1,18 @@
 # Webhook — architecture
 
 Neon grappling-swing speedrun. One procedurally generated city per day (KST),
-global ghost leaderboard. Next.js 16 (App Router) on Vercel, Supabase Postgres.
+raced against the ghosts of friends, who send each other their runs as links.
+Next.js 16 (App Router) on Vercel, no database.
 
 ```
 src/game/      deterministic core, shared by browser + server (NO DOM, NO Date in sim)
   constants.ts   physics constants, SIM_VERSION
   rng.ts         sfc32 PRNG + string hash (integer-only)
-  day.ts         KST day keys, reset countdown, submit window
+  day.ts         KST day keys, reset countdown, grace period after midnight
   level.ts       Level / Solid / Anchor / Ring / Checkpoint types + spatial index
   generator.ts   generateLevel(day) / getLevel(day) — pure function of the day
   sim.ts         createSim / step / raycast / autoAimDirection — fixed 120 Hz
-  replay.ts      input wire format, simulateRun (validation + ghost trajectories)
+  replay.ts      input wire format, simulateRun (times of links + ghost trajectories)
   bot.ts         autopilots (planBot proves courses completable; both run the medal paces)
   pace.ts        medals: four bot runs per course, their times and ghosts
 src/client/    browser-only
@@ -22,34 +23,39 @@ src/client/    browser-only
   assist.ts      touch assist: a tap that would catch nothing becomes auto-aim
   coach.ts       first-run prompts ("let go now")
   demo.ts coast.ts ghost-track.ts  recorded run shown as the hero, flight after the finish, ghost replay
-  storage.ts     localStorage: settings, local PB per day, remembered detail level, small flags
+  storage.ts     localStorage: settings, PB per day, remembered detail level, small flags. The only
+                 copy of the player's records: when space runs out, received runs go first
   history.ts     record book: best time and medal per city, streak
   pace.ts pace.worker.ts  medal runs, computed in a worker
-  target.ts      the one opponent that matters: next medal or the player just above
-  challenge.ts   challenge links /c/<day>/<playerId>
+  rivals.ts      runs received by link, per day; a union, so the order of opening does not matter
+  target.ts      the one opponent that matters (next medal or the friend just above), and which ghosts race
+  share.ts       system share sheet, clipboard and its fallback
   clock.ts       server time (a device clock can be a day off)
-  wordlist.ts    nickname filter, shared with the server
+  wordlist.ts    nickname filter, shared with the link previews
   render/        GameRenderer + createRenderer; gl/ = WebGL2 renderer (see docs/RENDERER.md),
                  canvas2d.ts + layer files = Canvas 2D fallback; governor.ts = dynamic resolution
   audio.ts       AudioEngine (WebAudio synth sfx + generative music)
-  api.ts         fetch wrappers for /api/* (with time limits)
-  identity.ts    anonymous player id + secret token + nickname (localStorage)
+  identity.ts    anonymous player id + nickname (localStorage)
   i18n.ts        ko / en strings
-src/components/  React UI (title, HUD, results, leaderboard, settings, how-to)
-src/app/         Next.js routes: page.tsx (client app shell), c/ (challenge links with previews), api/*
-src/server/      server-only: supabase RPC client, run validation, copy detection, rate limits
-supabase/migrations/  SQL schema (applied via Supabase MCP)
+src/share/       challenge links, shared by browser + server (pure)
+  link.ts        a run <-> the record in an address
+  aim.ts         the grid of 2046 directions manual aim is snapped to
+  address.ts     what an address asks for
+  preview-name.ts  names that may stand in the title of a preview
+src/components/  React UI (title, HUD, results, share sheet, record book, settings, how-to)
+src/app/         Next.js routes: page.tsx (client app shell), c/ (links), og/ (preview pictures), api/time
+src/server/      server-only: link previews, rate limit
 ```
 
 ## Determinism contract
 
-The server never trusts a submitted time. A run is submitted as its **input
-log**; the server rebuilds the day's level and re-simulates the inputs with the
-exact same `src/game` code. Only `+ - * /`, `Math.sqrt`, `abs/min/max/floor/
+Nobody trusts a claimed time. A run is stored and sent as its **input log**; whoever
+opens it rebuilds the day's level and re-simulates the inputs with the exact same
+`src/game` code. Only `+ - * /`, `Math.sqrt`, `abs/min/max/floor/
 round/ceil/imul` are used in the sim path; these are bit-identical across JS
-engines. Any physics/generator change must bump `SIM_VERSION`: runs are stored per
-version, and every page reads the current one only, so a bump empties the boards,
-ghosts and local bests of ALL days. (Changing only the daily look or the medal
+engines. Any physics/generator change must bump `SIM_VERSION`: runs carry their
+version, and only the current one is read, so a bump voids the local bests and rivals of
+ALL days and every link ever sent. Do it rarely, and collect changes for it. (Changing only the daily look or the medal
 table needs no bump, just `npm run test:golden`.)
 
 Input wire format (`replay.ts`): comma-separated ints, per event
@@ -79,9 +85,9 @@ Inputs for tick `t` are applied before step `t`. Tick 0 is the first input
 - Touch: a tap aims at the finger; one that would catch nothing becomes auto-aim.
 - Medals: bronze ~47 s, silver ~33 s, gold ~24 s, neon ~17.5 s (medians over 400
   days), at least 7% apart. A medal time is exactly the time of its bot run, which
-  races along as a labelled "pace" ghost. Bots never appear on the leaderboard.
-- Target: the slowest run that still beats the player (next medal or the player just
-  above; a challenge link or a watched run the player picked comes first). Its ghost
+  races along as a labelled "pace" ghost. The record book lists it next to the friends.
+- Target: the slowest run that still beats the player (next medal or the friend just
+  above; an open challenge or a watched run the player picked comes first). Its ghost
   runs along, checkpoints compare with it, the results show the gap.
 
 ### Course generator
@@ -127,7 +133,8 @@ resume the run stays frozen until the first press or 1.2 s. The release and that
 press land on the same tick, so the log stays an exact replay.
 Keyboard (handled by Game): Space/J hold = auto-aim grapple, R restart,
 Q/Backspace respawn, Esc/P -> `callbacks.onPauseRequest()`.
-On finish -> `callbacks.onFinish(result)`; the UI submits `result.inputs`.
+On finish -> `callbacks.onFinish(result)`; the UI stores `result.inputs` if it is a new best.
+Manual aim is snapped to the grid of `share/aim.ts` before it is flown and recorded.
 
 ## Renderer API (src/client/render/index.ts)
 
@@ -177,79 +184,44 @@ a.startMusic(seed) / a.stopMusic()
 a.destroy()
 ```
 
-## HTTP API (src/app/api)
+## Challenge links
 
-All JSON. Day = `YYYY-MM-DD` (KST). `version` = SIM_VERSION.
+There is no database and no leaderboard. A run leaves the device only inside a link,
+`/c/<day>/<record>`; docs/SHARE.md has the format bit by bit and the reasons.
 
-| Method | Path | Request | Response |
-|---|---|---|---|
-| GET | `/api/leaderboard?day=&limit=&after=` | `after`: ignored, a fresh cache key after the player's own submission | `{ day, version, total, entries: [{ rank, playerId, name, timeMs, finishes, updatedAt }] }` |
-| GET | `/api/me?day=&player=` | | `{ rank, timeMs, finishes, total }` (nulls if no run) |
-| GET | `/api/ghost?day=&player=&t=<timeMs>&v=<version>` | | `{ playerId, name, timeMs, inputs }` (immutable, cacheable; 404 `not_found` when `t`/`v` don't match the stored best) |
-| POST | `/api/runs` | `{ day, version, playerId, token, name, inputs, timeMs }` | `{ ok: true, timeMs, improved, bestMs, rank, total }` or `{ ok: false, error }` |
-| GET | `/api/days?limit=` | | `{ days: [{ day, players, best: { name, timeMs } \| null }] }` |
-| POST | `/api/name` | `{ playerId, token, name }` | `{ ok: true, known }` (`known: false`: no run of this player yet) or `{ ok: false, error }` |
-| GET | `/api/keepalive` | | `{ ok: true }`; daily cron, because Supabase pauses free projects after a quiet week |
+- `encodeRecord(day, run)` packs input log, nickname and player tag into at most 1,800
+  characters and checks that the result opens again; null when a run does not fit (then
+  only `/c/<day>` is sent). `decodeRecord(day, raw)` replays the run, so a link needs no
+  claimed time; it returns `broken`, `outdated` (other `SIM_VERSION`) or `old` (a link
+  from the time of the leaderboard) instead of throwing.
+- `openLink(pathname, today)` turns any address into a city plus a run or a problem.
+  Every address opens the game. A day that is not open yet is `early`: today's city is
+  shown and the address is kept until the day comes.
+- Records outlive deployments. Never change what an existing one means: a new layout gets
+  a new first letter. `tests/share` pins two real ones, `tests/golden.json` the geometry
+  of 400 cities.
+- Opening somebody's link stores the run as a rival (`webhook:rivals:<day>`). A rival is
+  known by the 16-bit tag from their player id, which proves nothing.
 
-Errors (HTTP status): `invalid_request` 400 (413 for bodies > 200 KB),
-`invalid_run` 422 (inputs malformed / not finished / too many for the length of the
-run), `mismatch` 422 (claimed time != replayed time), `duplicate` 422 (another
-player's run), `bad_name` 422, `day_closed` 409, `version` 409, `bad_token` 403,
-`rate_limited` 429 (2 s per player), `not_found` 404, `server` 5xx
-(503 env missing, 504 upstream timeout, 502 upstream error).
-Default limits: leaderboard 50 (1..100), days 14 (1..60).
-Cache: leaderboard `s-maxage=5`, days `s-maxage=60`, ghost immutable,
-me/runs/errors `no-store`. Days outside FIRST_DAY..tomorrow get 400. Per client and
-instance (IPv6 by /64): 240 database reads and 20 submissions a minute.
+## Server (src/app, src/server)
 
-Validation (`src/server/validate.ts`): rebuild `getLevel(day)`,
-`decodeInputs` (canonical integers only), `simulateRun`; must finish and
-`finishMs === timeMs`. Falls come from the replay. The stored inputs are the
-canonical re-encoding of the events that ran (nothing after the finish).
-Only today's course (plus a 15 min grace after reset for yesterday's) accepts
-submissions. Nicknames: NFC, invisible/bidi/control chars stripped, combining
-marks capped, 2..16 visible characters (`identity.sanitizeName`), and not on the
-word list (`wordlist.ts`), both shared by client and server.
+| Path | |
+|---|---|
+| `/`, `/c/[[...link]]` | the app: a static shell, plus metadata per request for links. Never add `generateStaticParams`, which would store a page per link |
+| `/og/<day>/<ms>` | preview picture with the time to beat (no names); immutable |
+| `/api/time` | `{ now }`, never cached. Decides which city is today's, whatever the device clock says |
+| `/api/*` | 410 `{ ok: false, error: "version" }` for pages from before the database went. Delete two weeks after that release |
 
-Copies (`src/server/copies.ts`): ghosts are public, so a run that would enter the top
-20 is compared with the runs there. An identical log, or a path that stays within 8
-units of a rival for more than 80% of its moving ticks, is refused as `duplicate`.
-
-## Database (Supabase)
-
-`players(id uuid pk, name, token_hash, created_at, updated_at)` and
-`runs(day, version, player_id, time_ms, inputs, finishes, falls, created_at, updated_at; pk(day, version, player_id))`
-keeping each player's best per day. RLS on, no table grants to anon;
-access only through `security definer` RPC functions. The write RPC
-(`webhook_submit_run`) requires a server secret (env `WEBHOOK_SERVER_KEY`,
-sha256 stored in `private.server_keys`), so only the validating API route can
-write. The server talks to PostgREST with the publishable key
-(`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`; sent only as `apikey`).
-Migrations: `0001_init.sql` (schema, RPCs, grants), `0002_hardening.sql`
-(`runs(version, day)` index for `webhook_days`, default privileges in `public`
-no longer auto-granted to anon/authenticated — new tables need explicit grants,
-new functions need the explicit revoke/grant pattern from 0001),
-`0003_names_and_copies.sql` (`webhook_rename`, `webhook_rivals`,
-`webhook_ghost_run`, `players.last_rename_at`). `webhook_ghost` serves the
-challenge previews. New functions return at least two columns from `RETURNS
-TABLE`: a single one can arrive as plain values.
-
-Banning a player (SQL editor). Keep the players row: without it the next visit creates
-it again under the same name. With an impossible token hash every later submission and
-rename gets `bad_token`.
-
-```sql
-begin;
-delete from public.runs where player_id = '<uuid>';
-update public.players set name = 'removed', token_hash = repeat('0', 64) where id = '<uuid>';
-commit;
-```
+Names in links come from strangers. `decodeRecord` applies the nickname rules
+(`identity.sanitizeName`, `wordlist.ts`); titles of previews also drop names that look
+like an address or pose as a service (`share/preview-name.ts`). Previews are limited to
+240 a minute per client and instance (IPv6 by /64).
 
 ## Testing
 
 - `npm test` — vitest: core sim/generator/replay/day/rng, golden replays
   (`tests/golden.json`), a static determinism scan of `src/game`, a 120-day
-  `planBot` sweep proving every course is completable, and server tests.
+  `planBot` sweep proving every course is completable, links, storage and previews.
 - `npm run test:golden` — regenerate golden fixtures. It refuses when physics
   or geometry changed without a `SIM_VERSION` bump (cosmetic changes pass).
 - `npm run test:browser` — runs the same replays in Chromium and compares with
@@ -260,43 +232,3 @@ commit;
 - `tests/client/coach.test.ts` contains a player who does exactly what the prompts say;
   run it after changing prompts or physics.
 - `scripts/bot-sweep.ts`, `scripts/viz.ts` — generator tuning tools.
-
-## Client API modules
-
-`src/client/api.ts`
-```ts
-export class ApiError extends Error { status: number; code: string }
-export interface LeaderboardEntry { rank: number; playerId: string; name: string; timeMs: number; finishes: number; updatedAt: string }
-export interface LeaderboardResponse { day: string; version: number; total: number; entries: LeaderboardEntry[] }
-export function fetchLeaderboard(day: string, limit?: number, after?: string): Promise<LeaderboardResponse>
-export interface MeResponse { rank: number | null; timeMs: number | null; finishes: number; total: number }
-export function fetchMe(day: string, playerId: string): Promise<MeResponse>
-export interface GhostResponse { playerId: string; name: string; timeMs: number; inputs: string }
-export function fetchGhost(day: string, playerId: string, timeMs: number): Promise<GhostResponse>
-export interface SubmitRequest { day: string; version: number; playerId: string; token: string; name: string; inputs: string; timeMs: number }
-export type SubmitResponse =
-  | { ok: true; timeMs: number; improved: boolean; bestMs: number; rank: number; total: number }
-  | { ok: false; error: string }
-export function submitRun(req: SubmitRequest): Promise<SubmitResponse>   // never throws for 4xx: returns ok:false
-export function renamePlayer(req: { playerId: string; token: string; name: string }): Promise<{ ok: true; known: boolean } | { ok: false; error: string }>
-export interface DayInfo { day: string; players: number; best: { name: string; timeMs: number } | null }
-export function fetchDays(limit?: number): Promise<{ days: DayInfo[] }>
-```
-
-`src/client/identity.ts` (browser only, localStorage)
-```ts
-export interface Identity { playerId: string; token: string; name: string | null }
-export function getIdentity(): Identity          // creates + persists uuid + 32-byte hex token on first call
-export function setPlayerName(name: string): Identity
-export function sanitizeName(raw: string): string // NFC, trim, collapse whitespace, strip control/zero-width chars, max 16 chars
-export function isValidName(name: string): boolean // 2..16 chars after sanitize
-```
-
-`src/client/storage.ts` (browser only)
-```ts
-export function loadSettings(): Settings
-export function saveSettings(s: Settings): void
-export interface LocalBest { timeMs: number; inputs: string; splits: number[]; version: number }
-export function getLocalBest(day: string): LocalBest | null
-export function saveLocalBest(day: string, best: LocalBest): void
-```

@@ -1,6 +1,6 @@
 /**
  * Simulation constants. Everything in src/game is shared between the browser
- * and the server-side run validator, so it must stay deterministic:
+ * and the link previews of the server, so it must stay deterministic:
  * only + - * / Math.sqrt Math.abs Math.min Math.max Math.floor Math.round,
  * never Math.sin/cos/pow/hypot/exp/random or Date in the simulation path.
  *

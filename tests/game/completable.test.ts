@@ -2,7 +2,7 @@
  * Proves the daily courses are beatable: the planner bot (src/game/bot.ts)
  * must finish every one of 120 consecutive days, and its recorded inputs must
  * survive the wire format and replay to the identical result (which is exactly
- * what the server does when validating a submitted run).
+ * what whoever opens a link does with the run in it).
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { planBot } from "@/game/bot";

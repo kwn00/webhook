@@ -1,7 +1,7 @@
 /**
  * Game controller: owns the fixed-step loop, input recording, camera, ghosts
  * and hands render frames to the Renderer. The simulation itself lives in
- * src/game (deterministic, shared with the server validator).
+ * src/game (deterministic: a run can be replayed anywhere).
  */
 import { AIM_CLAMP, DT, HOOK_RANGE, MAX_EVENTS, MAX_SPEED, SIM_VERSION, TICK_RATE } from "@/game/constants";
 import type { Level } from "@/game/level";
@@ -522,8 +522,8 @@ export class Game {
 
   private queue(code: InputEvent["code"], dx = 0, dy = 0): void {
     if (!this.sim || this.phase !== "running") return;
-    // The validator rejects logs longer than MAX_EVENTS. Past that, inputs are ignored (neither
-    // applied nor recorded), so the live run always stays identical to its submittable replay.
+    // Logs longer than MAX_EVENTS are not read back. Past that, inputs are ignored (neither
+    // applied nor recorded), so the live run always stays identical to its replay.
     if (this.events.length + this.pending.length >= MAX_EVENTS) return;
     this.pending.push({ code, dx, dy });
   }
@@ -556,7 +556,7 @@ export class Game {
     dy = Math.max(-AIM_CLAMP, Math.min(AIM_CLAMP, dy));
     // Before the touch assist, which has to judge the shot that will be fired.
     [dx, dy] = snapAim(dx, dy);
-    // A non-finite offset would be recorded as "NaN" and make the whole run unsubmittable.
+    // A non-finite offset would be recorded as "NaN" and make the whole run unreadable.
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
       this.queue(INPUT_PRESS_AUTO);
       return;

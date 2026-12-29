@@ -164,7 +164,7 @@ export interface FinishResult {
   day: string;
   version: number;
   timeMs: number;
-  /** Encoded inputs (wire format) — what gets submitted. */
+  /** Encoded inputs (wire format): what gets stored and sent. */
   inputs: string;
   splits: number[];
   falls: number;

@@ -8,7 +8,7 @@
  * precise = playBot with perfectly repeatable timing and no respawns
  *
  * Every run's inputs are also round-tripped through the wire format and replayed
- * (what the server validator does); "replay mismatches" must stay 0.
+ * (what whoever opens a link does); "replay mismatches" must stay 0.
  */
 import { generateLevel } from "../src/game/generator";
 import { playBot, planBot } from "../src/game/bot";
