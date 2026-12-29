@@ -1,9 +1,10 @@
 "use client";
 
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useId } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { LANGS, type Lang } from "@/client/i18n";
 import type { Quality, Settings } from "@/client/types";
 import { Modal } from "./Modal";
+import { Segmented } from "./Segmented";
 import styles from "./SettingsOverlay.module.css";
 import { useUi } from "./UiContext";
 
@@ -137,53 +138,6 @@ function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: s
         aria-describedby={hint ? `${id}-hint` : undefined}
         onClick={() => onChange(!checked)}
       />
-    </div>
-  );
-}
-
-interface SegmentedProps<T extends string | number> {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  disabled?: boolean;
-  onChange(v: T): void;
-}
-
-/** Radio group with a roving tab stop: Tab enters at the checked option, arrow keys move the selection. */
-function Segmented<T extends string | number>({ label, options, value, disabled, onChange }: SegmentedProps<T>) {
-  const selected = Math.max(0, options.findIndex((o) => o.value === value));
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (step === 0 || disabled) return;
-    e.preventDefault();
-    const next = (selected + step + options.length) % options.length;
-    onChange(options[next].value);
-    e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
-  };
-
-  return (
-    <div
-      className="seg"
-      role="radiogroup"
-      aria-label={label}
-      aria-disabled={disabled || undefined}
-      data-disabled={disabled || undefined}
-      onKeyDown={onKeyDown}
-    >
-      {options.map((o, i) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          tabIndex={i === selected ? 0 : -1}
-          disabled={disabled}
-          onClick={() => onChange(o.value)}
-        >
-          {o.label}
-        </button>
-      ))}
     </div>
   );
 }

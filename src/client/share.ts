@@ -1,20 +1,44 @@
-/** Getting a text with a link out of the browser: the system's share sheet, or the clipboard. */
+/** Getting a text with a link, or a picture, out of the browser: the system's share sheet, the clipboard, a download. */
 
 export function canShareNatively(): boolean {
   return typeof navigator !== "undefined" && typeof navigator.share === "function";
 }
 
-/**
- * Has to be called straight from a tap. The link goes into the text: given separately, some apps keep only one of
- * the two. `failed` means that copying is the next thing to try.
- */
-export async function shareNatively(text: string): Promise<"sent" | "closed" | "failed"> {
+/** Whether the share sheet takes a picture. */
+export function canSharePicture(): boolean {
   try {
-    await navigator.share({ text });
+    return canShareNatively() && navigator.canShare({ files: [new File(["?"], "picture.jpg", { type: "image/jpeg" })] });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Has to be called straight from a tap. One thing at a time: of a text and a link given separately, or a text and a
+ * picture, some apps keep only one. `failed` means that another way is the next thing to try.
+ */
+export async function shareNatively(what: { text: string } | { files: File[] }): Promise<"sent" | "closed" | "failed"> {
+  try {
+    await navigator.share(what);
     return "sent";
   } catch (err) {
     return err instanceof DOMException && err.name === "AbortError" ? "closed" : "failed";
   }
+}
+
+export function download(file: File): void {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** The browser inside a chat or social app: it saves no files. A picture leaves it by a long press. */
+export function isInAppBrowser(userAgent: string): boolean {
+  if (/KAKAOTALK|NAVER\(inapp|DaumApps|Instagram|FBA[NV]\/|\bLine\/|; wv\)/i.test(userAgent)) return true;
+  return /iPhone|iPad|iPod/.test(userAgent) && !/Safari\//.test(userAgent);
 }
 
 /** False when the browser allows neither way (some in-app browsers): then the player has to copy by hand. */

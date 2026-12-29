@@ -152,7 +152,8 @@ input[type="text"] {
   transform: translateY(1px) scale(0.985);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
   box-shadow: none;

@@ -29,7 +29,12 @@ src/client/    browser-only
   pace.ts pace.worker.ts  medal runs, computed in a worker
   rivals.ts      runs received by link, per day; a union, so the order of opening does not matter
   target.ts      the one opponent that matters (next medal or the friend just above), and which ghosts race
-  share.ts       system share sheet, clipboard and its fallback
+  share.ts       system share sheet, clipboard and its fallback, download
+  run-trace.ts sections.ts  a run replayed for its picture; its medal per section
+  medals.ts      their colours and emoji
+  card/          the result card, drawn on a 2D canvas in the browser: ring.ts bends the course
+                 into a circle, scene.ts paints it, qr.ts decides what the code can carry.
+                 Loaded when the share sheet opens
   clock.ts       server time (a device clock can be a day off)
   wordlist.ts    nickname filter, shared with the link previews
   render/        GameRenderer + createRenderer; gl/ = WebGL2 renderer (see docs/RENDERER.md),

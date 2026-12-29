@@ -21,6 +21,33 @@
     linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
 }
 
+.card:has(.picture) {
+  padding: 0;
+  overflow: hidden;
+  background: rgba(8, 6, 20, 0.6);
+}
+
+/* Room for the upright picture; on a low screen it has to do with the space of the other one. */
+.card[data-format="story"] {
+  aspect-ratio: 1;
+}
+
+/* The page forbids long presses; here one is how the picture is saved inside other apps. */
+.picture {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  transition: opacity 0.15s ease;
+  -webkit-touch-callout: default;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+.picture[data-old] {
+  opacity: 0.55;
+}
+
 .cardDay {
   font-family: var(--ff-display);
   font-size: 12px;
@@ -51,6 +78,15 @@
 .side {
   display: grid;
   gap: 6px;
+}
+
+.side :global(.seg) {
+  display: flex;
+  margin-bottom: 4px;
+}
+
+.side :global(.seg) button {
+  flex: 1;
 }
 
 .label {
@@ -114,31 +150,44 @@
   width: 100%;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px) and (min-height: 461px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (max-width: 600px) {
   .footer {
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
+    gap: 8px;
+  }
+  .footer button {
+    flex: 1 1 auto;
+    padding: 0 10px;
   }
 }
 
+/* Three buttons side by side: the words matter more than their signs. */
+@media (max-width: 400px) {
+  .footer button:nth-last-child(n + 3) svg,
+  .footer button:nth-last-child(n + 3) ~ button svg {
+    display: none;
+  }
+}
+
+/* A phone held sideways: its keyboard takes half the screen, so the name comes first. */
 @media (max-height: 460px) {
-  .card {
-    aspect-ratio: auto;
-    min-height: 130px;
+  .layout {
+    align-items: start;
+  }
+  .card,
+  .card[data-format="story"] {
+    aspect-ratio: 1200 / 630;
   }
   .cardTime {
     font-size: 34px;
   }
-  /* The keyboard of a phone held sideways takes half the screen: only the name matters now. */
-  .layout:has(.input:focus) {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-  }
-  .layout:has(.input:focus) .card {
-    display: none;
+  .side :global(.seg) {
+    order: 1;
+    margin: 4px 0 0;
   }
 }

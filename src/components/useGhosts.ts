@@ -6,12 +6,10 @@ import type { LocalBest } from "@/client/storage";
 import type { GhostSpec } from "@/client/types";
 import { SIM_VERSION } from "@/game/constants";
 import type { Level } from "@/game/level";
-import type { Medal } from "@/game/pace";
 
 export const PB_GHOST_COLOR = "#dffcff";
 export const TARGET_GHOST_COLOR = "#ffd23f";
 export const CHALLENGE_GHOST_COLOR = "#ff5c7a";
-export const PACE_GHOST_COLOR: Record<Medal, string> = { bronze: "#ff9d5c", silver: "#d6e2ff", gold: "#ffd23f", neon: "#ff5cf4" };
 export const RIVAL_GHOST_COLORS = ["#ff3df2", "#39ff88", "#ff8a1f", "#a98bff", "#00ffd5"];
 
 interface UseGhostsOptions {

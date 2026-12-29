@@ -8,6 +8,7 @@ import { Game } from "@/client/game";
 import { type History, HISTORY_KEY, loadHistory, mergeHistory, saveHistory, withRun } from "@/client/history";
 import { t as translate } from "@/client/i18n";
 import { IDENTITY_KEY, type Identity, getIdentity, isIdentityKept, reloadIdentity, setPlayerName } from "@/client/identity";
+import { MEDAL_COLOR } from "@/client/medals";
 import { type Rival, addRival, loadRivals, removeRival, rivalId, rivalInputs, rivalOf, rivalsKey } from "@/client/rivals";
 import { fasterBest, getLocalBest, loadDetail, loadFlag, loadSettings, type LocalBest, localBestKey, saveFlag, saveLocalBest, saveSettings } from "@/client/storage";
 import { type Target, gapTo, nextTarget, paceTarget, pickGhosts, rivalTarget } from "@/client/target";
@@ -29,7 +30,7 @@ import { ShareSheet } from "./ShareSheet";
 import { TitleScreen } from "./TitleScreen";
 import { type Ui, UiContext } from "./UiContext";
 import { useBackButton } from "./useBackButton";
-import { CHALLENGE_GHOST_COLOR, PACE_GHOST_COLOR, RIVAL_GHOST_COLORS, TARGET_GHOST_COLOR, useGhosts } from "./useGhosts";
+import { CHALLENGE_GHOST_COLOR, RIVAL_GHOST_COLORS, TARGET_GHOST_COLOR, useGhosts } from "./useGhosts";
 import { useMediaQuery } from "./useMediaQuery";
 import { usePaces } from "./usePaces";
 import { WatchBar } from "./WatchBar";
@@ -198,7 +199,7 @@ export function WebhookApp() {
       if (inputs === null) return [];
       const common = { id: o.id, timeMs: o.timeMs, inputs, target: o === target };
       if (o.kind === "pace") {
-        return [{ ...common, kind: "pace", name: translate(lang, "medal.pace", { medal: translate(lang, `medal.${o.medal}`) }), color: PACE_GHOST_COLOR[o.medal] }];
+        return [{ ...common, kind: "pace", name: translate(lang, "medal.pace", { medal: translate(lang, `medal.${o.medal}`) }), color: MEDAL_COLOR[o.medal] }];
       }
       const color = o.kind === "challenge" ? CHALLENGE_GHOST_COLOR : o === target ? TARGET_GHOST_COLOR : RIVAL_GHOST_COLORS[i % RIVAL_GHOST_COLORS.length];
       return [{ ...common, kind: o.kind, name: o.name ?? translate(lang, "challenge.nameless"), color }];
@@ -901,6 +902,7 @@ export function WebhookApp() {
             level={level}
             best={localBest}
             medal={medal}
+            paces={paces}
             name={identity.name}
             tag={ownTag()}
             standing={standing}

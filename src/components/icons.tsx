@@ -131,6 +131,16 @@ export function CopyIcon(p: IconProps) {
   );
 }
 
+export function ImageIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9.5" r="1.6" />
+      <path d="M4 18l5.5-5 3.5 3 3-3 4.5 4.5" />
+    </Svg>
+  );
+}
+
 export function ShareIcon(p: IconProps) {
   return (
     <Svg {...p}>
