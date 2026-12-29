@@ -101,9 +101,11 @@ function receive(opened: OpenedLink): ActiveLink {
   if (!run) return { ...opened, challenge: null, own: false };
   const best = getLocalBest(day);
   const own = run.tag !== 0 && run.tag === ownTag() && best !== null && best.timeMs <= run.timeMs;
-  const challenge = own ? null : rivalOf(run);
-  if (challenge) addRival(day, challenge);
-  return { ...opened, challenge, own };
+  if (own) return { ...opened, challenge: null, own };
+  const rival = rivalOf(run);
+  const known = addRival(day, rival).find((r) => rivalId(r) === rivalId(rival));
+  // A friend who sent a name before is still that friend.
+  return { ...opened, challenge: { ...rival, name: rival.name ?? known?.name ?? null }, own };
 }
 
 /** The whole client app: canvas + Game, screens, overlays. Everything it knows is in the address or in this browser. */
@@ -129,6 +131,8 @@ export function WebhookApp() {
   const [rivals, setRivals] = useState(() => loadRivals(day));
   /** Ghosts the player switched on or off by hand, by the id of the run. */
   const [switched, setSwitched] = useState<Readonly<Record<string, boolean>>>({});
+  /** The run the player watched last and asked to race: it runs along whatever else does. */
+  const [invited, setInvited] = useState<string | null>(null);
   /** The run the player chose to race; it is the target until it is beaten. */
   const [chosen, setChosen] = useState<Target | null>(null);
   const [watch, setWatch] = useState<Watch | null>(null);
@@ -148,6 +152,7 @@ export function WebhookApp() {
   /** UI context (screen + overlay) in which each currently held key went down. */
   const heldKeysRef = useRef(new Map<string, string>());
   const toastIdRef = useRef(0);
+  const facedRef = useRef<Target | null>(null);
   /** `performance.now()` when the current screen came up. */
   const screenAtRef = useRef(0);
 
@@ -187,7 +192,7 @@ export function WebhookApp() {
   const ghostsAllowed = settings.showGhosts && settings.maxGhosts > 0;
   const picks = useMemo<GhostSpec[]>(() => {
     if (!ghostsAllowed) return [];
-    const racing = pickGhosts({ rivals, paces, bestMs, challenge, target }, switched, settings.maxGhosts);
+    const racing = pickGhosts({ rivals, paces, bestMs, challenge, target }, switched, settings.maxGhosts, invited);
     return racing.flatMap((o, i): GhostSpec[] => {
       const inputs = o.kind === "pace" ? o.inputs : rivalInputs(day, o.rival);
       if (inputs === null) return [];
@@ -198,7 +203,7 @@ export function WebhookApp() {
       const color = o.kind === "challenge" ? CHALLENGE_GHOST_COLOR : o === target ? TARGET_GHOST_COLOR : RIVAL_GHOST_COLORS[i % RIVAL_GHOST_COLORS.length];
       return [{ ...common, kind: o.kind, name: o.name ?? translate(lang, "challenge.nameless"), color }];
     });
-  }, [ghostsAllowed, settings.maxGhosts, target, switched, rivals, challenge, paces, bestMs, day, lang]);
+  }, [ghostsAllowed, settings.maxGhosts, target, switched, invited, rivals, challenge, paces, bestMs, day, lang]);
   const ghostIds = useMemo(() => new Set(picks.map((p) => p.id)), [picks]);
 
   // ------------------------------------------------------------------ game lifecycle
@@ -207,6 +212,10 @@ export function WebhookApp() {
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => handleKeyDown(e));
   const onKeyUp = useEffectEvent((e: KeyboardEvent) => handleKeyUp(e));
   const onFinish = useEffectEvent((result: FinishResult) => handleFinish(result));
+  /** Whoever is the opponent when a run starts stays it, whatever other tabs bring in meanwhile. */
+  const onStart = useEffectEvent(() => {
+    facedRef.current = challenge ? rivalTarget(challenge, "challenge") : target?.kind === "pace" ? null : target;
+  });
   const onMenu = useEffectEvent((action: MenuAction) => handleMenu(action));
   const onDemoEnd = useEffectEvent(() => {
     if (screen === "watching") closeWatch();
@@ -240,6 +249,9 @@ export function WebhookApp() {
     const game = new Game(
       host,
       {
+        onPhase: (p) => {
+          if (p === "running") onStart();
+        },
         onFinish: (r) => onFinish(r),
         onPauseRequest: () => onPauseRequest(),
         onTimeout: () => onTimeout(),
@@ -377,14 +389,21 @@ export function WebhookApp() {
       setRollover(null);
       return;
     }
+    // It is the city on screen that is today's: the device clock was ahead.
+    if (d === day) {
+      setToday(d);
+      setArchive(false);
+      setRollover(null);
+      return;
+    }
     // The device clock turned out to be wrong: quietly show the right city if nothing has started yet.
     // The same when the day comes that an early link has been waiting for.
     const idle = screen === "title" && overlay === null;
     if (idle && (clockMoved || link?.problem === "early")) {
       setToday(d);
       setRollover(null);
-      const again = link && openLink(link.path, d);
       // (What was wrong with a link is not in its address any more.)
+      const again = link && (openLink(link.path, d) ?? { ...link, day: d });
       if (again) loadDay(again.day, again.day !== d, receive({ ...again, problem: again.problem ?? (link.problem === "early" ? null : link.problem) }));
       else if (archive) setArchive(day !== d);
       else loadDay(d, false);
@@ -422,7 +441,7 @@ export function WebhookApp() {
   const greet = useEffectEvent(() => {
     if (link?.own) ui.toast(t("challenge.own"), "info", LONG_TOAST_MS);
   });
-  useEffect(() => greet(), []);
+  useEffect(() => greet(), [link]);
 
   // ------------------------------------------------------------------ navigation
 
@@ -458,6 +477,12 @@ export function WebhookApp() {
     enterPlay();
   }
 
+  /** With an unbeaten challenge open this accepts it, whoever was raced in between. */
+  function playFromTitle() {
+    if (challenge && (bestMs === null || bestMs >= challenge.timeMs)) setChosen(null);
+    play();
+  }
+
   function retry() {
     gameRef.current?.restart();
     ui.click();
@@ -488,6 +513,7 @@ export function WebhookApp() {
     setLocalBest(getLocalBest(d));
     setRivals(loadRivals(d));
     setSwitched({});
+    setInvited(null);
     setChosen(null);
     setLink(opened);
     setOutcome(null);
@@ -507,6 +533,7 @@ export function WebhookApp() {
   }
 
   function openCity(d: string) {
+    if (d === day) return;
     if (d >= (rollover?.day ?? today)) loadToday();
     else {
       ui.click();
@@ -556,6 +583,7 @@ export function WebhookApp() {
     if (o) {
       if (bestMs === null || gapTo(o, bestMs) > 0) setChosen(o);
       setSwitched((s) => ({ ...s, [o.id]: true }));
+      setInvited(o.id);
       if (!ghostsAllowed) ui.toast(t("rec.ghostsOff"));
     }
     setWatch(null);
@@ -602,7 +630,7 @@ export function WebhookApp() {
       case "title":
         if (isPressKey(e.code) && !isControl(e.target)) {
           claim();
-          play();
+          playFromTitle();
         }
         break;
       case "paused":
@@ -646,7 +674,7 @@ export function WebhookApp() {
     }
     switch (screen) {
       case "title":
-        if (action === "confirm" || action === "pause") play();
+        if (action === "confirm" || action === "pause") playFromTitle();
         break;
       case "paused":
         if (action === "restart") retry();
@@ -679,7 +707,7 @@ export function WebhookApp() {
     } else setLocalBest(before);
     const live = isLiveDay(result.day, serverNow());
     setHistory((h) => withRun(h, result.day, { ms: result.timeMs, medal: medalFor(result.timeMs, paces), live }));
-    const faced = challenge ? rivalTarget(challenge, "challenge") : target?.kind === "pace" ? null : target;
+    const faced = facedRef.current;
     setOutcome({
       result,
       prevBest: before,
@@ -708,6 +736,7 @@ export function WebhookApp() {
       return;
     }
     setSwitched((s) => ({ ...s, [o.id]: on }));
+    if (!on && invited === o.id) setInvited(null);
   }
 
   function updateSettings(next: Settings) {
@@ -737,7 +766,7 @@ export function WebhookApp() {
   const past = !isLiveDay(day, serverNow());
   const newMedal = outcome && medalFor(outcome.result.timeMs, paces) !== medalFor(outcome.prevBest?.timeMs ?? null, paces) && medalFor(outcome.result.timeMs, paces) === medal ? medal : null;
   /** Who a link sent now goes back to. */
-  const opponent = outcome?.opponent ?? (challenge && { timeMs: challenge.timeMs });
+  const opponent = screen === "results" ? outcome?.opponent : challenge;
   const standing = opponent && bestMs !== null ? (bestMs < opponent.timeMs ? "ahead" : "behind") : null;
   const goal = target && targetName ? t("goal.label", { name: targetName, time: formatGoal(target.timeMs) }) : null;
 
@@ -809,7 +838,7 @@ export function WebhookApp() {
             problem={link?.problem ?? null}
             ghostsOff={!ghostsAllowed}
             newCity={rollover !== null}
-            onPlay={play}
+            onPlay={playFromTitle}
             onWatchPace={(pace) => startWatch(t("medal.pace", { medal: t(`medal.${pace.medal}`) }), pace.inputs, paceTarget(pace))}
             onCity={openCity}
             onRecords={() => openOverlay("records")}

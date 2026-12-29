@@ -110,12 +110,12 @@ export function rivalInputs(day: string, rival: Pick<Rival, "record">): string |
   return inputs;
 }
 
-/** Ids of the rivals whose names do not tell them apart: no name, or one that reads like another's (or like "you"). */
-export function lookalikes(rivals: readonly Rival[]): Set<string> {
-  const read = (name: string | null) => (name ?? "").normalize("NFKD").toLowerCase().replace(/[\p{M}\p{Default_Ignorable_Code_Point}\s]/gu, "");
-  const count = new Map<string, number>();
-  for (const r of rivals) count.set(read(r.name), (count.get(read(r.name)) ?? 0) + 1);
-  return new Set(rivals.filter((r) => count.get(read(r.name))! > 1).map(rivalId));
+/** Ids of the rivals whose names do not tell them apart: no name, or one that reads like another's or like the player's own row. */
+export function lookalikes(rivals: readonly Rival[], own: string): Set<string> {
+  const plain = (name: string | null) => (name ?? "").normalize("NFKD").toLowerCase().replace(/[\p{M}\p{Default_Ignorable_Code_Point}\s]/gu, "");
+  const count = new Map([[plain(own), 1]]);
+  for (const r of rivals) count.set(plain(r.name), (count.get(plain(r.name)) ?? 0) + 1);
+  return new Set(rivals.filter((r) => count.get(plain(r.name))! > 1).map(rivalId));
 }
 
 /** Four characters that tell lookalikes apart. */

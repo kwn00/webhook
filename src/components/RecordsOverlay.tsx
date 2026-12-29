@@ -55,7 +55,7 @@ export function RecordsOverlay(props: RecordsOverlayProps) {
   const here = viewDay === day;
   const paces = usePaces(viewDay);
   const rivals = here ? props.rivals : loadRivals(viewDay);
-  const twins = lookalikes(rivals);
+  const twins = lookalikes(rivals, t("rec.you"));
   const own = history[viewDay];
   const best = getLocalBest(viewDay);
 

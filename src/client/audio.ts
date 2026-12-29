@@ -13,7 +13,7 @@ import { MAX_SPEED } from "@/game/constants";
 import { Rng, hashString } from "@/game/rng";
 import { DEFAULT_SETTINGS, type FxEvent, type GamePhase, type Settings } from "./types";
 
-export type UiSound = "click" | "hover" | "countdown" | "go" | "pb" | "submit" | "error";
+export type UiSound = "click" | "hover" | "countdown" | "go" | "pb";
 
 const SFX_LEVEL = 0.8;
 const MUSIC_LEVEL = 0.38;
@@ -877,22 +877,6 @@ export class AudioEngine {
           }
           s.noise(out, t, { at: 0.3, decay: 0.5, gain: 0.03, filter: { type: "highpass", freq: 7000 } });
           return end;
-        });
-        break;
-      }
-      case "submit": {
-        const root = this.keyNote(76);
-        this.play(key, true, (s, out, t) => {
-          s.tone(out, t, { type: "triangle", freq: mtof(root), decay: 0.12, gain: 0.07 });
-          return s.tone(out, t, { type: "triangle", freq: mtof(root + 7), at: 0.07, decay: 0.22, gain: 0.07 });
-        });
-        break;
-      }
-      case "error": {
-        const filter: FilterSpec = { type: "lowpass", freq: 1400 };
-        this.play(key, true, (s, out, t) => {
-          s.tone(out, t, { type: "square", freq: 233, hold: 0.07, decay: 0.06, gain: 0.05, filter });
-          return s.tone(out, t, { type: "square", freq: 175, at: 0.13, hold: 0.1, decay: 0.08, gain: 0.05, filter });
         });
         break;
       }

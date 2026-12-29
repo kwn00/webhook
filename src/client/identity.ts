@@ -7,6 +7,8 @@
  * server, so this module must not touch browser APIs at module scope.
  */
 
+import { read, readStored, write } from "./storage";
+
 export interface Identity {
   playerId: string;
   token: string;
@@ -94,19 +96,8 @@ function createIdentity(): Identity {
   return { playerId: randomUuid(), token: randomHex(32), name: null };
 }
 
-function storage(): Storage | null {
+function parse(raw: string | null): Identity | null {
   try {
-    return typeof window !== "undefined" ? window.localStorage : null;
-  } catch {
-    // Access can throw when storage is disabled (privacy modes, sandboxed iframes).
-    return null;
-  }
-}
-
-function load(): Identity | null {
-  try {
-    // Reading throws as well when the browser's storage file is damaged.
-    const raw = storage()?.getItem(IDENTITY_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Identity>;
     if (typeof v.playerId !== "string" || !isValidPlayerId(v.playerId)) return null;
@@ -118,12 +109,11 @@ function load(): Identity | null {
   }
 }
 
+const load = () => parse(read(IDENTITY_KEY));
+
+/** (What cannot be stored still lives for this session.) */
 function persist(id: Identity): void {
-  try {
-    storage()?.setItem(IDENTITY_KEY, JSON.stringify(id));
-  } catch {
-    // Quota / disabled storage: the identity still lives for this session.
-  }
+  write(IDENTITY_KEY, JSON.stringify(id));
 }
 
 let current: Identity | null = null;
@@ -153,7 +143,7 @@ export function reloadIdentity(): Identity {
 
 /** Whether the next visit will be the same player. */
 export function isIdentityKept(): boolean {
-  return load()?.playerId === getIdentity().playerId;
+  return parse(readStored(IDENTITY_KEY))?.playerId === getIdentity().playerId;
 }
 
 /** Sanitizes and stores the nickname; invalid names clear it. */

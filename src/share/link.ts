@@ -118,8 +118,8 @@ function cleanName(raw: string | null): string | null {
 
 // ---------------------------------------------------------------- envelope
 
-/** Version, check and length around the body. */
-function seal(day: string, body: Uint8Array): string {
+/** Version, check and length around the body. (Exported for the tests, which play the forger.) */
+export function seal(day: string, body: Uint8Array): string {
   const sum = checksum(day, SIM_VERSION, body);
   const bytes = [SIM_VERSION, sum >> 16, (sum >> 8) & 255, sum & 255];
   if (body.length < 128) bytes.push(body.length);
@@ -215,7 +215,8 @@ class Expected {
   }
 }
 
-function packEvents(events: readonly InputEvent[]): number[] {
+/** (Exported for the tests.) */
+export function packEvents(events: readonly InputEvent[]): number[] {
   const manual = events.filter((e) => e.code === INPUT_PRESS);
   const onGrid = manual.length > 0 && manual.every((e) => gridIndex(e.dx, e.dy) !== null);
   const modes = manual.length === 0 ? [0] : onGrid ? [GRID_MODE] : Array.from({ length: MAX_FREE_MODE + 1 }, (_, k) => k);

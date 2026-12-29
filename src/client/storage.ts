@@ -263,7 +263,7 @@ export function localBestKey(day: string): string {
 }
 
 /** What the storage itself holds (`read` prefers what this page could not store). */
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return store()?.getItem(key) ?? null;
   } catch {

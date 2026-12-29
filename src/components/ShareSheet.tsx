@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useId, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NAME_MAX, isValidName, sanitizeName } from "@/client/identity";
 import { canShareNatively, copyText, shareNatively } from "@/client/share";
 import type { LocalBest } from "@/client/storage";
@@ -39,9 +39,24 @@ interface ShareSheetProps {
 export function ShareSheet({ title, level, best, medal, name, tag, standing, notThisRun, onName, onClose }: ShareSheetProps) {
   const { t, lang, toast, click } = useUi();
   const id = useId();
-  const [value, setValue] = useState(name ?? "");
-  /** The text to copy by hand, once every other way has failed. */
-  const [manual, setManual] = useState<string | null>(null);
+  /** What was typed; null while the field still shows the stored name. */
+  const [edited, setEdited] = useState<string | null>(null);
+  const value = edited ?? name ?? "";
+  /** Every other way has failed: show the text, to be copied by hand. */
+  const [manual, setManual] = useState(false);
+  const manualRef = useRef<HTMLLabelElement>(null);
+  /** The system's share sheet is open: it takes no second request. */
+  const busyRef = useRef(false);
+  const openRef = useRef(false);
+  useEffect(() => {
+    openRef.current = true;
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (manual) manualRef.current?.scrollIntoView({ block: "nearest" });
+  }, [manual]);
   const [native] = useState(canShareNatively);
 
   const typed = sanitizeName(value);
@@ -67,16 +82,22 @@ export function ShareSheet({ title, level, best, medal, name, tag, standing, not
   }
 
   async function send(how: "share" | "copy") {
+    if (busyRef.current) return;
+    busyRef.current = true;
     click();
-    if (!problem && sent !== name) onName(sent);
+    if (edited !== null && !problem) onName(sent);
     const text = message();
-    if (how === "share") {
-      const result = await shareNatively(text);
-      if (result === "sent") onClose();
-      if (result !== "failed") return;
+    try {
+      if (how === "share") {
+        const result = await shareNatively(text);
+        if (result === "sent" && openRef.current) onClose();
+        if (result !== "failed") return;
+      }
+      if (await copyText(text)) toast(t("share.copied"), "success");
+      else setManual(true);
+    } finally {
+      busyRef.current = false;
     }
-    if (await copyText(text)) toast(t("share.copied"), "success");
-    else setManual(text);
   }
 
   return (
@@ -124,7 +145,7 @@ export function ShareSheet({ title, level, best, medal, name, tag, standing, not
             enterKeyHint="done"
             aria-invalid={problem !== null}
             aria-describedby={`${id}-hint`}
-            onChange={(e) => setValue(e.currentTarget.value)}
+            onChange={(e) => setEdited(e.currentTarget.value)}
             onKeyDown={(e) => {
               // "Done" puts the phone's keyboard away, so that the buttons come back into view.
               if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
@@ -136,10 +157,10 @@ export function ShareSheet({ title, level, best, medal, name, tag, standing, not
           {notThisRun && <p className={styles.note}>{t("share.best")}</p>}
           {record === null && <p className={styles.note}>{t("share.tooLong")}</p>}
         </div>
-        {manual !== null && (
-          <label className={styles.manual} ref={(el) => el?.scrollIntoView({ block: "nearest" })}>
+        {manual && (
+          <label className={styles.manual} ref={manualRef}>
             {t("share.manual")}
-            <textarea readOnly rows={4} value={manual} onFocus={(e) => e.currentTarget.select()} />
+            <textarea readOnly rows={4} value={message()} onFocus={(e) => e.currentTarget.select()} />
           </label>
         )}
       </div>

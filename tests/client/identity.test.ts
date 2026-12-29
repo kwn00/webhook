@@ -141,6 +141,30 @@ describe("getIdentity / setPlayerName", () => {
     expect(setPlayerName("x").name).toBeNull();
   });
 
+  it("follows a name that another tab stored, also when changing it", async () => {
+    const tabA = await load();
+    const id = tabA.getIdentity();
+    const tabB = await load();
+    tabB.setPlayerName("민수");
+    expect(tabA.getIdentity().name).toBeNull();
+    expect(tabA.reloadIdentity()).toEqual({ ...id, name: "민수" });
+  });
+
+  it("knows whether the next visit will be the same player", async () => {
+    const kept = await load();
+    kept.getIdentity();
+    expect(kept.isIdentityKept()).toBe(true);
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new Error("denied");
+      },
+    });
+    const lost = await load();
+    expect(lost.setPlayerName("민수").name).toBe("민수");
+    expect(lost.reloadIdentity().name).toBe("민수"); // for as long as the page is open
+    expect(lost.isIdentityKept()).toBe(false);
+  });
+
   it("replaces corrupt stored identities", async () => {
     storage.setItem("webhook:identity", JSON.stringify({ playerId: "nope", token: "zz" }));
     const { getIdentity } = await load();

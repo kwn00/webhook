@@ -45,9 +45,9 @@ describe("next target", () => {
 
 describe("ghosts to race", () => {
   const rivals = [rival(1, 20_000), rival(2, 29_000), rival(3, 31_000), rival(4, 60_000)];
-  const pick = (over: { bestMs?: number | null; challenge?: Rival; rivals?: Rival[] }, switched = {}, max = 3) => {
+  const pick = (over: { bestMs?: number | null; challenge?: Rival; rivals?: Rival[] }, switched = {}, max = 3, invited: string | null = null) => {
     const state = { rivals, paces, bestMs: 30_000, ...over };
-    return pickGhosts({ ...state, target: nextTarget(state) }, switched, max).map((o) => `${o.kind}:${o.id}`);
+    return pickGhosts({ ...state, target: nextTarget(state) }, switched, max, invited).map((o) => `${o.kind}:${o.id}`);
   };
 
   it("are the target and the friends nearest in time", () => {
@@ -61,6 +61,13 @@ describe("ghosts to race", () => {
     expect(pick({ challenge: rivals[3] })).toEqual(["rival:rival:2", "challenge:rival:4", "rival:rival:3"]);
     // A challenge that is the target runs once, as the challenge.
     expect(pick({ challenge: rivals[1] })).toEqual(["challenge:rival:2", "rival:rival:3", "rival:rival:1"]);
+  });
+
+  it("include whoever was asked to race, even with room for one", () => {
+    expect(pick({}, {}, 1, "rival:4")).toEqual(["rival:rival:4"]);
+    expect(pick({}, { "pace:neon": true, "pace:gold": true }, 3, "rival:4")).toEqual(["rival:rival:2", "rival:rival:4", "pace:pace:gold"]);
+    expect(pick({}, {}, 2, "pace:bronze")).toEqual(["rival:rival:2", "pace:pace:bronze"]);
+    expect(pick({}, {}, 0, "rival:4")).toEqual([]);
   });
 
   it("follow the switches of the record book", () => {

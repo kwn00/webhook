@@ -21,6 +21,7 @@ export async function getChallengePreview(params: Promise<{ link?: string[] }>):
   await connection();
   const { link = [] } = await params;
   if (link.length < 2 || !mayPreview(await headers())) return null;
-  const run = openLink(`/c/${link.join("/")}`, todayKey())?.run;
-  return run ? { day: link[0], name: previewName(run.name), timeMs: run.timeMs, lang: run.lang } : null;
+  const opened = openLink(`/c/${link.join("/")}`, todayKey());
+  const run = opened?.run;
+  return run ? { day: opened.day, name: previewName(run.name), timeMs: run.timeMs, lang: run.lang } : null;
 }

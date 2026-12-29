@@ -54,5 +54,6 @@ describe("server clock", () => {
     expect(clock.clockOffset()).toBeCloseTo(-day, -4);
     await clock.syncClock();
     expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/time", expect.objectContaining({ cache: "no-store" }));
   });
 });

@@ -50,18 +50,23 @@ export function gapTo(target: Target, timeMs: number): number {
 }
 
 /**
- * Who races along besides the player's own best: the target, whoever was switched on by hand, the open challenge
- * and then the friends nearest in time, `max` in all. `switched`: what the player chose in the record book.
+ * Who races along besides the player's own best: the target, the run the player just watched and asked to race
+ * (`invited`), whoever was switched on by hand, the open challenge and then the friends nearest in time, `max` in
+ * all. With room for one only, the invited run takes the place of the target. `switched`: what the player chose in
+ * the record book.
  */
 export function pickGhosts(
   { rivals, paces, bestMs, challenge, target }: TargetInput & { target: Target | null },
   switched: Readonly<Record<string, boolean>>,
   max: number,
+  invited: string | null = null,
 ): Target[] {
   const near = bestMs ?? challenge?.timeMs ?? 0;
   const friends = [...rivals].sort((a, b) => Math.abs(a.timeMs - near) - Math.abs(b.timeMs - near)).map((r) => rivalTarget(r));
   const everyone = [...paces.map(paceTarget), ...friends];
-  const wanted = [...(target ? [target] : []), ...everyone.filter((o) => switched[o.id]), ...(challenge ? [rivalTarget(challenge, "challenge")] : []), ...friends];
+  const guest = everyone.filter((o) => o.id === invited);
+  const first = target ? [target] : [];
+  const wanted = [...(max === 1 ? [...guest, ...first] : [...first, ...guest]), ...everyone.filter((o) => switched[o.id]), ...(challenge ? [rivalTarget(challenge, "challenge")] : []), ...friends];
   const out: Target[] = [];
   for (const o of wanted) {
     if (out.length >= max) break;

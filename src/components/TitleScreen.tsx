@@ -287,7 +287,7 @@ const RIVAL_ROWS = 3;
 /** The friends whose challenge was opened on this device, around the player's own best. */
 function RivalsCard({ rivals, bestMs, onSend }: TitleScreenProps) {
   const { t } = useUi();
-  const twins = lookalikes(rivals);
+  const twins = lookalikes(rivals, t("rec.you"));
   const rows = rivals.map((r) => ({ id: rivalId(r), name: r.name ?? t("challenge.nameless"), tag: twins.has(rivalId(r)) ? shortTag(r) : null, ms: r.timeMs }));
   if (bestMs !== null) {
     // (After a friend with the same time, who was not beaten.)

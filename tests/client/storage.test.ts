@@ -156,6 +156,20 @@ describe("local bests", () => {
   });
 });
 
+describe("whether records are kept", () => {
+  it("is told apart from a storage that is merely full", async () => {
+    const s = await visit();
+    expect(s.canKeep()).toBe(true);
+    expect(disk.data.size).toBe(0);
+    s.saveLocalBest(DAY, best(20000));
+    disk.quota = 0;
+    expect(s.canKeep()).toBe(true);
+    disk.quota = Infinity;
+    disk.blocked = true;
+    expect(s.canKeep()).toBe(false);
+  });
+});
+
 describe("without a working storage", () => {
   const throwing = {
     get localStorage(): Storage {

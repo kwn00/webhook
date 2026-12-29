@@ -179,7 +179,7 @@ await a.unlock()               // on first user gesture
 a.setSettings(settings)
 a.fx(ev: FxEvent)              // sim events
 a.update(speed, hooked, phase) // per frame (wind / rope hum)
-a.ui('click'|'hover'|'countdown'|'go'|'pb'|'submit'|'error')
+a.ui('click'|'hover'|'countdown'|'go'|'pb')
 a.startMusic(seed) / a.stopMusic()
 a.destroy()
 ```

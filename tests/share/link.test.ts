@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { SIM_VERSION } from "@/game/constants";
+import { AIM_CLAMP, MAX_EVENTS, MAX_RUN_TICKS, SIM_VERSION } from "@/game/constants";
 import { addDays } from "@/game/day";
 import { getLevel } from "@/game/generator";
 import { computePaces } from "@/game/pace";
 import { decodeInputs, encodeInputs, simulateRun } from "@/game/replay";
 import { gridIndex } from "@/share/aim";
-import { type RunToShare, type SharedRun, decodeRecord, encodeRecord, tagOf } from "@/share/link";
+import { MAX_RECORD, type RunToShare, type SharedRun, decodeRecord, encodeRecord, packEvents, seal, tagOf } from "@/share/link";
 import { REAL_RUNS, aimedRun } from "./runs";
 
 const DAY = "2026-12-24";
@@ -132,6 +132,51 @@ describe("on its way", () => {
     expect(decodeRecord(DAY, "8F14E45F-CEEA-467F-A83C-0123456789AB")).toBe("old");
     expect(SIM_VERSION, "make the record from another version again").not.toBe(4);
     expect(decodeRecord(DAY, OTHER_VERSION)).toBe("outdated");
+  });
+});
+
+describe("a forged record", () => {
+  const real = decodeInputs(REAL_RUNS[1].inputs)!;
+  /** What `encodeRecord` would refuse to make. */
+  const forge = (name: string | Uint8Array, events: Parameters<typeof packEvents>[0] = real, nameLength?: number) => {
+    const bytes = typeof name === "string" ? new TextEncoder().encode(name) : name;
+    return decodeRecord(DAY, seal(DAY, Uint8Array.from([nameLength ?? bytes.length, 0x12, 0x34, ...bytes, ...packEvents(events)])));
+  };
+
+  it("opens as long as it is a run", () => {
+    expect(forge("플레이어")).toMatchObject({ record: REAL_RUNS[1].record, name: "플레이어" });
+  });
+
+  it("cannot show a name that is not allowed", () => {
+    for (const name of ["관리자", "a", "\u202Eevil\u202C", " ", "네온\u0000"]) {
+      const got = forge(name);
+      if (typeof got === "string") throw new Error(got);
+      expect([null, "evil", "네온"]).toContain(got.name);
+    }
+    expect(forge("관리자")).toMatchObject({ name: null });
+    expect(forge("가".repeat(21))).toMatchObject({ name: "가".repeat(16) });
+    expect(forge("가".repeat(22))).toBe("broken"); // more bytes than any name has
+    expect(forge(Uint8Array.from([0xff, 0xfe, 0x41]))).toBe("broken");
+    expect(forge("ab", real, 127)).toBe("broken"); // says that the name is longer than the record
+  });
+
+  it("has to finish", () => {
+    expect(forge("ab", real.slice(0, 40))).toBe("broken");
+    expect(forge("ab", [])).toBe("broken");
+  });
+
+  it("stays within the limits of a run", () => {
+    const auto = { code: 2 as const, dx: 0, dy: 0 };
+    const off = { code: 0 as const, dx: 0, dy: 0 };
+    expect(forge("ab", [...real, { ...auto, tick: MAX_RUN_TICKS - 1 }])).toMatchObject({ timeMs: REAL_RUNS[1].timeMs });
+    expect(forge("ab", [...real, { ...auto, tick: MAX_RUN_TICKS }])).toBe("broken");
+    expect(forge("ab", [...real, { tick: 9000, code: 1, dx: AIM_CLAMP, dy: 1 }])).toMatchObject({ timeMs: REAL_RUNS[1].timeMs });
+    expect(forge("ab", [...real, { tick: 9000, code: 1, dx: AIM_CLAMP + 1, dy: 1 }])).toBe("broken");
+    // Two bits per event: more of them than a run may have still fit a record.
+    const taps = Array.from({ length: MAX_EVENTS + 1 }, (_, i) => ({ ...(i % 2 ? off : auto), tick: 0 }));
+    const body = Uint8Array.from([0, 0, 1, ...packEvents(taps)]);
+    expect(seal(DAY, body).length).toBeGreaterThan(MAX_RECORD);
+    expect(decodeRecord(DAY, seal(DAY, body))).toBe("broken");
   });
 });
 

@@ -130,6 +130,22 @@ describe("on this device", () => {
     expect([...disk.data.keys()].filter((k) => k.startsWith("webhook:pb:"))).toHaveLength(2);
   });
 
+  it("make room for the record book and the name", async () => {
+    const m = await visit();
+    const { loadHistory, saveHistory } = await import("@/client/history");
+    const { getIdentity, setPlayerName } = await import("@/client/identity");
+    getIdentity();
+    for (let i = 0; i < 5; i++) m.addRival(addDays(DAY, i), rival(1, 40_000, i));
+    disk.quota = [...disk.data].reduce((n, [k, v]) => n + k.length + v.length, 5);
+    saveHistory({ [DAY]: { ms: 30_000, medal: "gold", live: true } });
+    expect(loadHistory()[DAY]?.ms).toBe(30_000);
+    expect(m.loadRivals(DAY)).toEqual([]);
+    expect(m.loadRivals(addDays(DAY, 4))).toHaveLength(1);
+    disk.quota = [...disk.data].reduce((n, [k, v]) => n + k.length + v.length, 0);
+    setPlayerName("네온고양이");
+    expect(JSON.parse(disk.data.get("webhook:identity")!).name).toBe("네온고양이");
+  });
+
   it("unpack to the run that was sent", async () => {
     const m = await visit();
     const { inputs, record } = REAL_RUNS[1];
@@ -141,6 +157,7 @@ describe("on this device", () => {
 it("names that do not tell friends apart get a tag", async () => {
   const { lookalikes, shortTag } = await visit();
   const list = [rival(1, 1000, 1, "민수"), rival(2, 1000, 1, "민 수"), rival(3, 1000, 1, "지영"), rival(4, 1000, 1, null), rival(0xabc, 1000, 1, null)];
-  expect([...lookalikes(list)]).toEqual(["rival:1", "rival:2", "rival:4", `rival:${0xabc}`]);
+  expect([...lookalikes(list, "나")]).toEqual(["rival:1", "rival:2", "rival:4", `rival:${0xabc}`]);
+  expect([...lookalikes([rival(1, 1000, 1, "You"), rival(2, 1000, 1, "Kim")], "You")]).toEqual(["rival:1"]);
   expect(shortTag(list[4])).toBe("0abc");
 });
